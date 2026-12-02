@@ -363,9 +363,13 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 **2026-11-19 审查补的两条不变量**（都有回归测试）：①客户端 `max_tokens` 截断到
 部署 `max_output_tokens` 的保护在基类 `_clamped_max_tokens`，四个适配器
 （OpenAI 兼容/Anthropic/Gemini/Ollama）共用——11-18 只修了 OpenAI 路径，
-其余三家同款 400 漏洞仍在；②SSE 注释行 UA 白名单 = 内置名单（含 OpenAI SDK
-新旧两种 UA 写法）+ `request.sse_comment_user_agents` 配置追加（可热更），
-硬编码名单必然随客户端生态漂移。
+ 其余三家同款 400 漏洞仍在；②SSE 注释行 UA 黑名单 = 内置黑名单（WorkBuddy）
+ + `request.sse_comment_denylist` 配置追加（可热更）。**2026-11-29 反转**：从白名单
+ 反转为黑名单——默认对**所有**客户端发心跳，只有黑名单里的 UA 不发。理由：白名单
+ 三次漏客户端（`ds-harness` vs `deepseek-harness`、`undici`、`claude-cli`/`qoder-cn`），
+ 每次都要运营者反馈+排查数天；默认发 = 新客户端自动收心跳无需枚举，false positive
+ （污染输出）代价远小于 false negative（499 断连）。11-18 建名单时把 Anthropic SDK
+ 排除（「超时容忍度够长不需要心跳」）被实测推翻。回归 `test_keepalive_reaches_claude_cli_before_upstream_silence`。
 
 ### 还没做、别再拿它当「已修」
 
@@ -385,6 +389,12 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 `client_disconnected`；**名单必须靠线上 UA 原文验证**。完整证据与回归见
 `docs/harness中断根因-20261123.md`；多供应商池见
 `docs/多供应商池与入站中断设计-20261126.md` v2。
+**2026-11-29**：同型缺口——Claude Code（`claude-cli`）/ Qoder（`qoder-cn`）调 ds 模型频繁
+断连，11-18 建名单时把 Anthropic SDK 排除（「超时容忍度够长不需要心跳」）被实测推翻。
+**同日反转**：白名单→黑名单——默认对所有客户端发心跳，只有 WorkBuddy（内置黑名单）
+不发；`request.sse_comment_user_agents` 重命名为 `request.sse_comment_denylist`（黑名单
+追加）。理由：白名单三次漏客户端，每次都要运营者反馈+排查数天；默认发 = 新客户端
+自动收心跳。回归 `test_keepalive_reaches_claude_cli_before_upstream_silence`。
 
 ## 华为云两套东西：码道 CLI（可用）vs MaaS provider（已删）
 

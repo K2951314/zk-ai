@@ -77,36 +77,14 @@ def _chunk_payload(
     return payload
 
 
-#: 需要心跳 / 能正确忽略 `:` 注释行的客户端 User-Agent 关键词（白名单）。
-#: 只有这些客户端在长时间静默后会判连接失败并断连——它们也是遵守 SSE 规范、
-#: 能正确忽略 `:` 注释行的（心跳与 zkai-meta 注释行共用这份白名单）。
-#: OpenAI 官方 SDK 的 UA 有两种写法，必须都覆盖（2026-11-19 实测）：
-#:   新版（Stainless）：`OpenAI/Python 1.55.0` / `OpenAI/JS 4.104.0`
-#:   旧式：`openai-python/1.0.0` / `openai-node/4.0.0`
-#: 匹配在 lower() 后做子串包含，所以两种写法各列一个关键词。
-#: WorkBuddy 桌面版、Anthropic SDK、浏览器 EventSource 不在名单里：它们要么
-#: 不遵守 SSE 规范把 `: ping` 当正文显示（WorkBuddy），要么超时容忍度够长不需要心跳。
-#: 未知 UA **默认不发**——宁可让需要心跳的客户端偶尔断连（它会重试），
-#: 也不要让不兼容的客户端显示污染信息。
-_PING_USER_AGENTS = (
-    "codex",
-    #: 2026-11-23 修：真实 UA 是 ``deepseek-harness/0.2.2-rc.5
-    #: (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/desktop``，
-    #: 而名单里写的是 ``ds-harness`` —— 子串匹配不上，于是这条「为 harness 加
-    #: 的心跳」从上线起就没对 harness 生效过（服务器 DB 实测 618 条 harness
-    #: 流式请求，零心跳）。两个写法都保留：官方 ID 可能变，别名别丢。
-    "deepseek-harness",
-    "ds-harness",
-    #: 2026-11-26 修：服务器 DB 2490 条 `undici` 请求，11-26 的 55 条 499
-    #: 全部是它、耗时整齐落在 59.7~59.9s——客户端 60 秒硬超时，不是上游失败。
-    #: 11-23 文档曾判断「undici 不依赖心跳」，被这批数据推翻。已核实服务器上的
-    #: WorkBuddy / ZCode / qoder 都是独立 UA，不是 undici 子串，不会污染输出。
-    "undici",
-    "openai-python",  # 旧式 OpenAI Python SDK
-    "openai-node",  # 旧式 OpenAI Node SDK
-    "openai/python",  # 新版 openai-python（Stainless）
-    "openai/js",  # 新版 openai-node（Stainless）
-)
+#: 不合规 SSE 解析器黑名单——把 `:` 注释行当正文显示，发心跳 / zkai-meta = 污染输出。
+#: 默认对**所有**客户端发心跳（合规客户端按 SSE 规范忽略 `:` 注释行），只有这个
+#: 黑名单里的 UA 不发。2026-11-29：从白名单反转为黑名单——白名单三次漏客户端
+#: （`ds-harness` vs 线上 `deepseek-harness`、`undici`、`claude-cli`/`qoder-cn`），
+#: 每次都要运营者反馈 + 人工排查数天。默认发 = 新客户端自动收心跳，无需枚举；
+#: false positive（对不合规客户端发心跳 = 污染输出）代价远小于 false negative
+#: （漏掉合规客户端 = 499 断连）。已知不合规的只有 WorkBuddy 桌面版。
+_SSE_DENYLIST = ("workbuddy",)
 
 
 def keepalive_interval(
@@ -122,10 +100,10 @@ def keepalive_interval(
 
     0 或负数 = 关闭心跳（回到旧行为），便于以后排查「心跳是否影响某个客户端」。
 
-    **按 User-Agent 白名单发心跳**（2026-11-18）：只有已知会在长时间静默后断连
-    的客户端才发。WorkBuddy 桌面版的 SSE 解析器不遵守规范、把 `: ping` 注释行
-    当正文显示——对它发心跳 = 污染输出。未知 UA 默认不发，安全侧。
-    ``extra_keywords`` 来自配置 ``request.sse_comment_user_agents``（追加名单）。
+    **按黑名单发心跳**（2026-11-29 反转）：默认对**所有**客户端发——合规客户端
+    按 SSE 规范忽略 `:` 注释行，只有已知不合规的 WorkBuddy 不发。``extra_keywords``
+    来自配置 ``request.sse_comment_denylist``（黑名单追加）：发现新的不合规客户端
+    时改配置即可排除，不用改代码。
     """
     if idle_timeout is None or idle_timeout <= 0:
         return None
@@ -144,22 +122,21 @@ def wants_sse_comments(
 ) -> bool:
     """客户端是否能正确忽略 SSE `:` 注释行（心跳 ping / zkai-meta 都用这个判断）。
 
-    两类注释行都是「合规 SSE 解析器忽略、不合规客户端当正文显示」：
-    WorkBuddy 桌面版把 `: ping` / `: zkai-meta` 当正文显示（不遵守 SSE 规范），
-    Anthropic SDK 超时容忍度够长，浏览器 EventSource 也不会在静默期断连。
-    只有 Codex CLI / ds harness / OpenAI SDK 会在零字节静默后判连接失败、
-    同时也是能正确忽略注释行的合规解析器。
+    2026-11-29：从白名单反转为黑名单。默认对所有客户端发心跳——合规客户端按
+    SSE 规范忽略 `:` 注释行，只有已知不合规的 WorkBuddy（把注释行当正文显示）
+    不发。``extra_keywords``（配置 ``request.sse_comment_denylist``）是**黑名单
+    追加**：发现新的不合规客户端时不用改代码就能排除。
 
-    内置名单永远生效；``extra_keywords``（配置追加）让新客户端不用改代码
-    就能进名单——硬编码名单必然随客户端生态漂移（2026-11-19 新版 OpenAI
-    SDK 的 UA 写法变化刚暴露过一次）。
+    false positive（对不合规客户端发心跳 = 污染输出）代价远小于 false negative
+    （漏掉合规客户端 = 499 断连）——白名单三次漏客户端（ds-harness / undici /
+    claude-cli）的教训。内置黑名单永远生效；``extra_keywords`` 只做加法。
     """
     if not user_agent:
         return False
     ua_lower = user_agent.lower()
-    if any(keyword in ua_lower for keyword in _PING_USER_AGENTS):
-        return True
-    return any(keyword in ua_lower for keyword in extra_keywords)
+    return not any(
+        keyword in ua_lower for keyword in (*_SSE_DENYLIST, *extra_keywords)
+    )
 
 
 def retry_after_headers(exc: ZKAIError) -> dict[str, str]:
@@ -300,11 +277,11 @@ async def _stream_response(
     ping_every = keepalive_interval(
         container.settings.stream_idle_timeout,
         user_agent=metadata.get("user_agent"),
-        extra_keywords=extra_sse_ua_keywords(container.settings.sse_comment_user_agents),
+        extra_keywords=extra_sse_ua_keywords(container.settings.sse_comment_denylist),
     )
     meta_allowed = wants_sse_comments(
         metadata.get("user_agent"),
-        extra_sse_ua_keywords(container.settings.sse_comment_user_agents),
+        extra_sse_ua_keywords(container.settings.sse_comment_denylist),
     )
 
     async def event_stream() -> AsyncIterator[str]:

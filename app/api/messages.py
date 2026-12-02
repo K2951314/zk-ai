@@ -484,7 +484,7 @@ async def _stream_response(
     ping_every = keepalive_interval(
         container.settings.stream_idle_timeout,
         user_agent=metadata.get("user_agent"),
-        extra_keywords=extra_sse_ua_keywords(container.settings.sse_comment_user_agents),
+        extra_keywords=extra_sse_ua_keywords(container.settings.sse_comment_denylist),
     )
 
     async def event_stream() -> AsyncIterator[str]:

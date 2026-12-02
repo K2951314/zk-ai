@@ -523,20 +523,24 @@ def test_keepalive_interval_is_half_the_client_idle_budget() -> None:
 def test_keepalive_interval_skips_clients_that_display_ping_as_content() -> None:
     """WorkBuddy 桌面版把 `: ping` 注释行当正文显示，对它发心跳 = 污染输出。
 
-    只有白名单里的客户端（Codex / ds-harness / OpenAI SDK）才发心跳；
-    未知 UA 和 WorkBuddy / Anthropic SDK 默认不发——安全侧。
+    2026-11-29 反转：默认对**所有**客户端发心跳（合规客户端按 SSE 规范忽略
+    `:` 注释行），只有黑名单里的 WorkBuddy 不发。Mozilla / 浏览器 / 未知 UA
+    **都发**——false positive（污染输出）代价远小于 false negative（499 断连）。
     """
-    # 白名单里的客户端照常发（含新版 + 旧式两种 OpenAI SDK UA 写法）
+    # 黑名单里的客户端不发（WorkBuddy 把注释行当正文显示）
+    assert keepalive_interval(120.0, user_agent="WorkBuddy/5.9.3") is None
+    assert keepalive_interval(120.0, user_agent="workbuddy/5.11.3") is None
+    # 所有其他客户端都发（含新版 + 旧式两种 OpenAI SDK UA 写法）
     assert keepalive_interval(120.0, user_agent="codex_exec/0.164.0") == 60.0
     assert keepalive_interval(120.0, user_agent="ds-harness/1.0") == 60.0
     assert keepalive_interval(120.0, user_agent="OpenAI-Python/1.0") == 60.0
     assert keepalive_interval(120.0, user_agent="OpenAI/Python 1.55.0") == 60.0
     assert keepalive_interval(120.0, user_agent="OpenAI/JS 4.104.0") == 60.0
     assert keepalive_interval(120.0, user_agent="openai-node/4.0.0") == 60.0
-    # 不在白名单里 → 不发（WorkBuddy、Anthropic SDK、浏览器、未知 UA）
-    assert keepalive_interval(120.0, user_agent="WorkBuddy/5.9.3") is None
-    assert keepalive_interval(120.0, user_agent="anthropic-sdk/0.3") is None
-    assert keepalive_interval(120.0, user_agent="Mozilla/5.0") is None
+    # 未知 UA / 浏览器也发——默认全发，不再枚举
+    assert keepalive_interval(120.0, user_agent="Mozilla/5.0") == 60.0
+    assert keepalive_interval(120.0, user_agent="SomeRandomClient/2.0") == 60.0
+    # None / 空 UA 不发（没有 UA 无法判断，安全侧）
     assert keepalive_interval(120.0, user_agent=None) is None
     assert keepalive_interval(120.0, user_agent="") is None
 
@@ -562,22 +566,40 @@ def test_keepalive_reaches_undici_before_the_clients_60s_timeout() -> None:
 
     11-23 的文档判断「undici 不依赖心跳」，11-26 的数据推翻了它——
     那正是 60 秒硬超时的形状。用线上原文 UA 钉住，防止名单再次漂移。
-    WorkBuddy / ZCode / qoder 在服务器上是独立 UA，不受影响。
+    2026-11-29：白名单反转为黑名单——默认全发，只有 WorkBuddy 不发。
+    ZCode / qoder-cn / claude-cli 都发（不再枚举）。
     """
     assert keepalive_interval(20.0, user_agent="undici") == 10.0
     assert keepalive_interval(20.0, user_agent="Undici") == 10.0
-    # 工作区里的其他 Node 客户端与不合规客户端仍不发，避免污染输出
+    # 不合规客户端仍不发，避免污染输出
     assert keepalive_interval(20.0, user_agent="WorkBuddy/5.9.4") is None
-    assert keepalive_interval(20.0, user_agent="ZCode/3.18.2 ai-sdk/provider-utils/4.0.39") is None
-    assert keepalive_interval(20.0, user_agent="qoder-cn/0.5.14") is None
+    # 2026-11-29 反转：ZCode / qoder-cn 默认都发（不再需要逐个枚举）
+    assert keepalive_interval(20.0, user_agent="ZCode/3.18.2 ai-sdk/provider-utils/4.0.39") == 10.0
+    assert keepalive_interval(20.0, user_agent="qoder-cn/0.5.14") == 10.0
 
 
-def test_extra_ua_keywords_extend_the_whitelist_without_code_changes() -> None:
-    """配置追加名单：新客户端不用改代码就能收心跳（2026-11-19）。
+def test_keepalive_reaches_claude_cli_before_upstream_silence() -> None:
+    """2026-11-29：Claude Code（UA ``claude-cli/...``）必须收到心跳。
 
-    硬编码名单必然随客户端生态漂移——新版 OpenAI SDK 的 UA 写法变化刚暴露
-    过一次。``request.sse_comment_user_agents`` 让运营者改配置即可追加；
-    内置名单永远生效，追加只做加法。
+    11-18 bb3944a 引入白名单时把 Anthropic SDK 排除在外，理由是「超时容忍度
+    够长不需要心跳」——被实测推翻：上游 ds 模型冷 prefill / 多供应商故障转移
+    静默 50~70s 时，没有心跳的 claude-cli 在零字节期主动断连（499）。
+    UA 原文见 data/real-client-verify.py 的 CLAUDE_UA。
+    """
+    real = "claude-cli/2.1.325 (external, claude-vscode, agent-sdk/0.3.325)"
+    assert keepalive_interval(20.0, user_agent=real) == 10.0
+    assert keepalive_interval(120.0, user_agent=real) == 60.0
+    # 子串匹配：版本变了也命中
+    assert keepalive_interval(20.0, user_agent="claude-cli/3.0.0") == 10.0
+
+
+def test_extra_ua_keywords_extend_the_denylist_without_code_changes() -> None:
+    """配置黑名单追加：发现新的不合规客户端时不用改代码就能排除（2026-11-29）。
+
+    反转后 ``request.sse_comment_denylist`` 是**黑名单追加**：默认全发，
+    只有黑名单里的 UA 不发。配置让运营者改 config.yaml 即可排除新发现的
+    不合规客户端，不用改代码重启（热更）。内置黑名单（WorkBuddy）永远生效，
+    追加只做加法。
     """
     from app.api.chat import extra_sse_ua_keywords, wants_sse_comments
 
@@ -587,19 +609,25 @@ def test_extra_ua_keywords_extend_the_whitelist_without_code_changes() -> None:
     assert extra_sse_ua_keywords(None) == ()
 
     extras = extra_sse_ua_keywords("myclient")
-    # 追加的 UA 命中；内置名单不受影响；没追加的未知 UA 仍不发
-    assert keepalive_interval(120.0, user_agent="MyClient/2.0", extra_keywords=extras) == 60.0
+    # 追加的 UA 被排除（黑名单追加）；没追加的 UA 默认都发
+    assert keepalive_interval(120.0, user_agent="MyClient/2.0", extra_keywords=extras) is None
     assert keepalive_interval(120.0, user_agent="codex_exec/0.1", extra_keywords=extras) == 60.0
     assert keepalive_interval(120.0, user_agent="WorkBuddy/5.9.3", extra_keywords=extras) is None
-    assert wants_sse_comments("MyClient/2.0", extras) is True
-    assert wants_sse_comments("Mozilla/5.0", extras) is False
+    assert wants_sse_comments("MyClient/2.0", extras) is False
+    assert wants_sse_comments("Mozilla/5.0", extras) is True  # 默认发，不受追加影响
+    assert wants_sse_comments("WorkBuddy/5.9.3", extras) is False  # 内置黑名单不受追加影响
 
 
-async def test_configured_extra_ua_receives_zkai_meta(api) -> None:
-    """配置追加的 UA 必须真的收到 zkai-meta 注释行（端到端）。"""
+async def test_configured_denylist_excludes_ua_from_zkai_meta(api) -> None:
+    """配置黑名单追加必须真的排除 zkai-meta 注释行（端到端，2026-11-29 反转）。
+
+    反转后 ``request.sse_comment_denylist`` = 黑名单追加：默认全发，
+    只有黑名单里的 UA 不发。这里验证配置排除生效 + 内置黑名单（WorkBuddy）
+    依旧排除 + 未列入黑名单的 UA 默认发。
+    """
     client, harness = api
     # 模拟热更新后的配置：API 层每次请求重新读 container.settings
-    harness.container.settings.sse_comment_user_agents = "myclient"
+    harness.container.settings.sse_comment_denylist = "myclient"
     harness.adapter.queue(Behavior(text="ignored", chunks=2, prompt_tokens=4, completion_tokens=6))
     response = await client.post(
         "/v1/chat/completions",
@@ -608,9 +636,19 @@ async def test_configured_extra_ua_receives_zkai_meta(api) -> None:
     )
     assert response.status_code == 200
     _, comments, _ = await parse_sse(response.text)
-    assert any(c.startswith("zkai-meta") for c in comments), "配置追加的 UA 应收到 zkai-meta"
+    assert not any(c.startswith("zkai-meta") for c in comments), "配置黑名单的 UA 不应收到 zkai-meta"
 
-    # 不合规客户端依旧被保护：追加名单不影响 WorkBuddy 的排除
+    # 未列入黑名单的 UA 默认发 zkai-meta
+    harness.adapter.queue(Behavior(text="ignored", chunks=2, prompt_tokens=4, completion_tokens=6))
+    response = await client.post(
+        "/v1/chat/completions",
+        json={**CHAT_BODY, "stream": True},
+        headers={"User-Agent": "SomeOtherClient/2.0"},
+    )
+    _, comments, _ = await parse_sse(response.text)
+    assert any(c.startswith("zkai-meta") for c in comments), "未列入黑名单的 UA 应收到 zkai-meta"
+
+    # 内置黑名单（WorkBuddy）依旧排除，不受配置追加影响
     harness.adapter.queue(Behavior(text="ignored", chunks=2, prompt_tokens=4, completion_tokens=6))
     response = await client.post(
         "/v1/chat/completions",

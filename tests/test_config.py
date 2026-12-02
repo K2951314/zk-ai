@@ -464,11 +464,11 @@ def test_previously_dead_keys_are_now_bridged(monkeypatch) -> None:
 
 
 def test_request_guards_are_bridged_from_yaml(monkeypatch) -> None:
-    """max_input_tokens / max_request_seconds / sse_comment_user_agents 的桥接。"""
+    """max_input_tokens / max_request_seconds / sse_comment_denylist 的桥接。"""
     for name in (
         "ZKAI_MAX_INPUT_TOKENS",
         "ZKAI_MAX_REQUEST_SECONDS",
-        "ZKAI_SSE_COMMENT_USER_AGENTS",
+        "ZKAI_SSE_COMMENT_DENYLIST",
     ):
         monkeypatch.delenv(name, raising=False)
     settings = Settings()
@@ -478,13 +478,13 @@ def test_request_guards_are_bridged_from_yaml(monkeypatch) -> None:
             "request": {
                 "max_input_tokens": 500000,
                 "max_request_seconds": 600,
-                "sse_comment_user_agents": "myclient",
+                "sse_comment_denylist": "myclient",
             }
         },
     )
     assert merged.max_input_tokens == 500000
     assert merged.max_request_seconds == 600
-    assert merged.sse_comment_user_agents == "myclient"
+    assert merged.sse_comment_denylist == "myclient"
 
 
 def test_every_settings_field_is_classified_for_reload() -> None:

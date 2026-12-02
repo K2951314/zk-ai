@@ -723,7 +723,8 @@ ZK-AI/
 （reload 返回值与 `/health` 的 `restart_required`，控制台「需要处理」面板有行）；
 ③修死键（`deploy.burner_dir`、顶层 `watch_config*` 补桥接，`request` 两守卫
 补 YAML 入口），立「示例键必有消费方」「Settings 字段必须分类」两条守卫；
-④SSE 注释行 UA 白名单可配置（`request.sse_comment_user_agents`，可热更）。
+④SSE 注释行 UA 黑名单可配置（`request.sse_comment_denylist`，可热更）。
+2026-11-29 反转：白名单→黑名单——默认对所有客户端发心跳，只有黑名单里的 UA 不发。
 另把 conftest 的 .env 隔离清单改为从真实 .env 自动推导（手写清单漏项的同型坑）。
 补 14 条回归，用例 1454 → 1468。详见 `docs/审查报告-20261119.md`。
 数字更新至 2026-11-11：新增三个测试模块（CLI 模型清单「只有实测算数」、

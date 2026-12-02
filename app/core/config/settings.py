@@ -157,12 +157,13 @@ class Settings(BaseSettings):
 
     request_timeout: float = 120.0
     stream_idle_timeout: float = 20.0
-    #: 追加的「能收 SSE 注释行」客户端 UA 关键词（逗号分隔，大小写不敏感）。
-    #: 内置白名单（codex / ds-harness / OpenAI SDK 新旧两种 UA 写法）永远生效，
-    #: 这里只做**追加**：新客户端出现时运营者改 config.yaml 即可让它收到
-    #: 心跳与 zkai-meta，不用改代码重启（2026-11-19：新版 OpenAI SDK 的 UA
-    #: 写法变化刚暴露过「硬编码名单必然漂移」这类坑）。留空 = 只用内置名单。
-    sse_comment_user_agents: str = ""
+    #: 不合规 SSE 客户端 UA 黑名单关键词（逗号分隔，大小写不敏感）。
+    #: 默认对**所有**客户端发心跳 / zkai-meta（合规客户端按 SSE 规范忽略 `:`
+    #: 注释行），只有这个黑名单里的 UA 不发（2026-11-29：从白名单反转为黑名单——
+    #: 白名单三次漏客户端，每次都要运营者反馈+排查数天；默认发 = 新客户端自动
+    #: 收心跳，无需枚举）。发现新的不合规客户端时改这一行即可排除，不用改代码
+    #: 重启（热更）。留空 = 只用内置黑名单（WorkBuddy）。
+    sse_comment_denylist: str = ""
     #: 流式请求在**第一个事件到达前**最多预取多久（秒），0 = 一直等到有事件。
     #: 为什么需要它（2026-11-23 实测）：``_stream_response`` 为了「预检错误返回真
     #: HTTP 状态码」会先 ``anext`` 一次再建 ``StreamingResponse``，而这段时间
@@ -434,7 +435,7 @@ RUNTIME_RELOADABLE_FIELDS: frozenset[str] = frozenset(
         "api_token",
         "request_timeout",
         "stream_idle_timeout",
-        "sse_comment_user_agents",
+        "sse_comment_denylist",
         "stream_prefetch_timeout",
         "max_input_tokens",
         "max_request_seconds",
