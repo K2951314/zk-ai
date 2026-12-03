@@ -210,6 +210,17 @@ class Scheduler:
         #: harness 直连 99% 命中，网关只有 3%（继续对话也才 12%），用户实付
         #: 近全价。粘性让「上轮成功的部署」优先，缓存滚雪球；失败照常故障转移。
         self._deployment_affinity: OrderedDict[str, tuple[str, float]] = OrderedDict()
+        #: provider_id -> 当前处于「首字节前」的请求数（并发闸）。
+        #:
+        #: 只覆盖 prefill 阶段：流式请求在拿到首块后就释放，因为 tpm 消耗的
+        #: 大头是首块前的整段上下文 prefill；首块之后的流式传输对上游并发压力
+        #: 小得多。非流式请求覆盖整次调用。
+        #:
+        #: 上限来自 ``provider.options.max_concurrency``，未配置 = 不限制。
+        #: 2026-12-03 实测：商汤 9 个独立账号，单请求 25 万 token 能成功
+        #: （8.6s），但并发 3 个请求 × 每请求扫 3 把 Key，会让 9 个账号在同一
+        #: 分钟全部 429；商汤成功率因此只有 17%（45/270）。
+        self._in_flight: dict[str, int] = {}
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -427,8 +438,67 @@ class Scheduler:
             return credentials
         return credentials[: self.policy.max_credentials_per_deployment]
 
+    def _concurrency_cap(self, provider: ProviderConfig) -> int | None:
+        """Provider-level in-flight cap from ``options.max_concurrency``.
+
+        Why a provider-wide cap instead of a per-key one: the upstream rejects
+        with ``EndpointTPMExceeded`` / ``EndpointRPMExceeded`` at the *account*
+        level, and one client request may burn several sibling keys before it
+        gives up. Counting keys would let 3 concurrent requests admit 3 keys
+        each and still slam all 9 accounts at once (measured 2026-12-03:
+        every key 429 within the same minute, evenly distributed 20-28 times).
+        Capping the provider counts what actually matters - concurrent prefills
+        hitting the same upstream.
+        """
+        raw = (provider.options or {}).get("max_concurrency")
+        if raw is None:
+            return None
+        try:
+            cap = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return cap if cap > 0 else None
+
+    def _inflight_counts(self) -> dict[str, int]:
+        """Lazily materialise the in-flight table.
+
+        Some tests build a Scheduler via ``__new__`` to exercise one method in
+        isolation; they never run ``__init__``. Reading the attribute directly
+        would turn those into AttributeError instead of the behaviour under test.
+        """
+        counts = getattr(self, "_in_flight", None)
+        if counts is None:
+            counts = {}
+            self._in_flight = counts
+        return counts
+
+    def _enter_provider(self, provider: ProviderConfig) -> None:
+        """Mark one request as in flight against this provider's cap."""
+        counts = self._inflight_counts()
+        counts[provider.id] = counts.get(provider.id, 0) + 1
+
+    def _leave_provider(self, provider: ProviderConfig) -> None:
+        counts = self._inflight_counts()
+        count = counts.get(provider.id, 0)
+        if count > 1:
+            counts[provider.id] = count - 1
+        else:
+            counts.pop(provider.id, None)
+
     def _admit(self, provider: ProviderConfig, credential: CredentialRuntime) -> bool:
         """Reserve one request in the credential's quota windows, if any are set."""
+        cap = self._concurrency_cap(provider)
+        if cap is not None and self._inflight_counts().get(provider.id, 0) >= cap:
+            # Already at the provider's concurrency ceiling: skip this leg in
+            # ~0s and let failover pick a provider that still has room, instead
+            # of paying a 1.5-2.4s round trip that is guaranteed to 429.
+            logger.info(
+                "provider %s at concurrency cap %d, skipping %s",
+                provider.id,
+                cap,
+                credential.id,
+            )
+            return False
         limiter = self.pool.rate_limiter
         if limiter is None:
             return True
@@ -767,6 +837,7 @@ class Scheduler:
                         ),
                     )
                     try:
+                        self._enter_provider(candidate.provider)
                         response = await adapter.chat(request, ctx)
                     except asyncio.CancelledError:
                         finished_wall = time.time()
@@ -832,6 +903,8 @@ class Scheduler:
                         break  # _Next.CREDENTIAL or _Next.DEPLOYMENT
                     else:
                         next_step = _Next.SUCCESS
+                    finally:
+                        self._leave_provider(candidate.provider)
 
                     latency_ms = (time.perf_counter() - started) * 1000
                     self.pool.report_success(credential.id, latency_ms=latency_ms)
@@ -1002,6 +1075,7 @@ class Scheduler:
                     generator = adapter.stream(request, ctx)
                     first_chunk: ChatCompletionChunk | None = None
                     try:
+                        self._enter_provider(candidate.provider)
                         first_chunk = await anext(generator)
                     except StopAsyncIteration:
                         first_chunk = None
@@ -1056,6 +1130,11 @@ class Scheduler:
                             await self._sleep(delay)
                             continue
                         break  # CREDENTIAL or DEPLOYMENT
+                    finally:
+                        # 首块到达（或明确失败）即释放并发名额：之后是流式传输，
+                        # 不再消耗上游 prefill 的 tpm。必须放在 finally 里，
+                        # 否则 ABORT 的 raise 和 RETRY 的 continue 都会漏掉。
+                        self._leave_provider(candidate.provider)
 
                     # Stream is open: emit chunks. Failures from here on cannot be
                     # retried (data already sent), so they are surfaced as events.

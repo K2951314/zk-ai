@@ -845,3 +845,44 @@ def test_reconcile_drops_credentials_removed_from_config() -> None:
     removed = pool.reconcile({})
     assert removed == 2
     assert pool.all() == []
+
+
+def _scheduler_without_init() -> Scheduler:
+    """A Scheduler exercising only admission logic (no router/pool wiring)."""
+    scheduler = Scheduler.__new__(Scheduler)
+    scheduler.pool = SimpleNamespace(rate_limiter=None)
+    scheduler.policy = RetryPolicy()
+    return scheduler
+
+
+def test_provider_concurrency_cap_skips_the_leg_instead_of_queueing() -> None:
+    """商汤并发闸：到上限时**0 秒跳过**，不排队也不打上游换 429。
+
+    2026-12-03 实测：9 个独立账号、单请求 25 万 token 能成功（8.6s），但
+    3 个并发请求各扫 3 把 Key 会让 9 个账号同一分钟全 429（成功率 17%）。
+    闸门按「同时处于首字节前的请求数」计，超出直接判 False，让故障转移去
+    下一条腿——而不是付 1.5~2.4 秒去换一个注定 429 的往返。
+    """
+    scheduler = _scheduler_without_init()
+    provider = SimpleNamespace(id="sensenova", options={"max_concurrency": 2})
+    credential = SimpleNamespace(id="k1", tags=[])
+
+    assert Scheduler._admit(scheduler, provider, credential) is True
+    Scheduler._enter_provider(scheduler, provider)
+    assert Scheduler._admit(scheduler, provider, credential) is True
+    Scheduler._enter_provider(scheduler, provider)
+    assert Scheduler._admit(scheduler, provider, credential) is False, "到上限仍放行"
+
+    # 一个请求收尾后名额必须归还，否则闸门会永久卡死。
+    Scheduler._leave_provider(scheduler, provider)
+    assert Scheduler._admit(scheduler, provider, credential) is True
+
+
+def test_provider_without_a_cap_is_never_throttled() -> None:
+    """未配置 max_concurrency 的供应商保持旧行为（不限制并发）。"""
+    scheduler = _scheduler_without_init()
+    provider = SimpleNamespace(id="amd", options={"rate_limits": []})
+    credential = SimpleNamespace(id="k1", tags=[])
+    for _ in range(50):
+        Scheduler._enter_provider(scheduler, provider)
+    assert Scheduler._admit(scheduler, provider, credential) is True
