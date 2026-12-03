@@ -394,9 +394,13 @@ async def test_wall_clock_zero_disables_the_budget() -> None:
 
 
 def test_default_budget_matches_the_slowest_provider() -> None:
-    """默认值必须 >= 现役最大上游超时（商汤 300s），否则会误杀慢生成。"""
+    """默认值必须 >= 现役最大上游超时（商汤 300s），否则会误杀慢生成。
+
+    2026-12-03：默认值从 300 提到 450，与 Settings.max_request_seconds 统一
+    （单一来源）。450s 给出 145s 时间片，覆盖大请求的正常耗时。
+    """
     sig = inspect.signature(Scheduler.__init__)
-    assert sig.parameters["max_request_seconds"].default == 300.0
+    assert sig.parameters["max_request_seconds"].default == 450.0
 
 
 # --------------------------------------------------------------------------- #

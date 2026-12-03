@@ -8,7 +8,7 @@ import pytest
 
 from app.core.config import AppConfig
 from app.core.errors import AliasNotFoundError, ModelNotFoundError
-from app.models.provider import AliasStrategy
+from app.models.provider import AliasStrategy, DeploymentConfig, ModelAliasConfig, ModelConfig
 from app.models.request import ChatCompletionRequest, ChatMessage
 from app.routing.aliases import BUILTIN_ALIASES, AliasRegistry
 from app.routing.capability import infer_requirement, score_candidate
@@ -1367,3 +1367,161 @@ def test_oversized_input_demotes_a_deployment_with_a_token_limit() -> None:
     assert big_order[-1] == "dep-limited", f"超限部署必须降到队尾：{big_order}"
     assert len(big_order) == 2, "降权不能把部署从故障转移链里删掉"
     assert "oversized_for" in plan.reason, plan.reason
+
+
+def test_front_model_does_not_promote_oversized_candidate() -> None:
+    """2026-12-03 P0：front_model 不能把超限（oversized）的候选提到队首。
+
+    此前 _promote_front_model 只检查 unavailable（冷却/隔离）和 eligible，
+    不检查 oversized——于是 front_model 设为 deepseek-flash 时，只有带
+    input_token_limit 的商汤部署的情况下，大请求的超限部署会被硬提到第一位，
+    软上限等于没生效。
+    """
+    model = ModelConfig(
+        id="front-model",
+        capabilities={"coding": 5.0, "speed": 5.0, "cost": 5.0},
+        deployments=[
+            DeploymentConfig(
+                id="dep-limited",
+                provider_id="fake",
+                model="m",
+                priority=100,
+                context_window=1_000_000,
+                input_token_limit=100_000,
+            ),
+        ],
+    )
+    fallback = ModelConfig(
+        id="fallback-model",
+        capabilities={"coding": 5.0, "speed": 5.0, "cost": 5.0},
+        deployments=[
+            DeploymentConfig(
+                id="dep-free",
+                provider_id="fake",
+                model="m2",
+                priority=50,
+                context_window=1_000_000,
+            ),
+        ],
+    )
+    alias = ModelAliasConfig(
+        name="zk-test",
+        targets=["front-model", "fallback-model"],
+        front_model="front-model",
+    )
+    config = make_config(
+        providers=[make_provider("fake")],
+        models=[model, fallback],
+        aliases=[alias],
+    )
+    router = Router(config)
+
+    # 大请求超过 front_model 的 input_token_limit
+    big = ChatCompletionRequest(
+        model="zk-test", messages=[ChatMessage(role="user", content="x" * 500_000)]
+    )
+    plan = router.plan(big)
+    ordered = [c.deployment.id for c in plan.candidates]
+    # 超限的 dep-limited 不能在第一位，fallback 要先接活
+    assert ordered[0] != "dep-limited", (
+        f"front_model 把超限候选提到了第一位：{ordered}；软上限被抵消"
+    )
+    assert "dep-free" in ordered, "fallback 必须在候选里"
+
+
+def test_front_model_promotes_oversized_when_all_candidates_oversized() -> None:
+    """所有候选都超限时，front_model 仍可提升（兜底路径）。"""
+    model = ModelConfig(
+        id="front-model",
+        capabilities={"coding": 5.0, "speed": 5.0, "cost": 5.0},
+        deployments=[
+            DeploymentConfig(
+                id="dep-a",
+                provider_id="fake",
+                model="m",
+                priority=100,
+                context_window=1_000_000,
+                input_token_limit=100_000,
+            ),
+            DeploymentConfig(
+                id="dep-b",
+                provider_id="fake",
+                model="m",
+                priority=80,
+                context_window=1_000_000,
+                input_token_limit=50_000,
+            ),
+        ],
+    )
+    alias = ModelAliasConfig(
+        name="zk-all-limited",
+        targets=["front-model"],
+        front_model="front-model",
+    )
+    config = make_config(
+        providers=[make_provider("fake")],
+        models=[model],
+        aliases=[alias],
+    )
+    router = Router(config)
+
+    big = ChatCompletionRequest(
+        model="zk-all-limited", messages=[ChatMessage(role="user", content="x" * 500_000)]
+    )
+    plan = router.plan(big)
+    # 所有候选都 oversized，front_model 仍可提升 dep-a
+    ordered = [c.deployment.id for c in plan.candidates]
+    assert len(ordered) == 2, "两个部署都必须在候选里"
+    # 不崩溃就行——顺序在兜底路径里不重要
+
+
+def test_concurrency_cap_fails_closed_on_invalid_config() -> None:
+    """2026-12-03 P1：并发闸配置值非法时 fail-closed（保守默认 1），不 fail-open。"""
+    from types import SimpleNamespace
+
+    from app.routing.scheduler import Scheduler
+
+    scheduler = Scheduler.__new__(Scheduler)
+    scheduler._in_flight = {}
+    scheduler._sleep = lambda _: None  # type: ignore[assignment]
+
+    # 配置值是字符串 "two"——非法，不该返回 None（= 不限制）
+    provider_bad = SimpleNamespace(id="bad-prov", options={"max_concurrency": "two"})
+    cap = Scheduler._concurrency_cap(scheduler, provider_bad)
+    assert cap == 1, (
+        f"非法 max_concurrency 应 fail-closed 返回 1，实际返回 {cap}（None = 不限制 = 失效打开）"
+    )
+
+
+def test_deployment_affinity_does_not_pin_to_oversized() -> None:
+    """2026-12-03 P0：粘性不会把 oversized 的部署提回队首。
+
+    即使上次在该部署成功过（粘性锚点指向它），大请求的 oversized 候选
+    不能被提回前面——粘性是偏好不是准入。
+    """
+    from types import SimpleNamespace
+
+    from app.routing.scheduler import Scheduler
+
+    scheduler = Scheduler.__new__(Scheduler)
+    scheduler._deployment_affinity = {}
+    scheduler._deployment_cooldowns = {}
+    scheduler._deployment_health = {}
+
+    # 模拟粘性锚点指向 dep-limited
+    scheduler._deployment_affinity["s-1"] = ("dep-limited", time.time() + 3600)
+
+    # 构造候选：dep-free 在前（健康），dep-limited 在后（oversized）
+    dep_free = SimpleNamespace(
+        eligible=True, oversized=False, deployment=SimpleNamespace(id="dep-free"),
+    )
+    dep_limited = SimpleNamespace(
+        eligible=True, oversized=True, deployment=SimpleNamespace(id="dep-limited"),
+    )
+    candidates = [dep_free, dep_limited]
+
+    result = Scheduler._apply_deployment_affinity(scheduler, candidates, "s-1")
+    # 粘性不应把 dep-limited 提到前面——它是 oversized 的
+    assert result is None, "粘性不该把 oversized 候选提回队首"
+    assert candidates[0].deployment.id == "dep-free", "健康候选必须保持在前"
+

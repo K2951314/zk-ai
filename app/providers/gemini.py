@@ -478,7 +478,7 @@ class GeminiAdapter(ProviderAdapter):
     async def list_models(self, credential: CredentialRuntime | None = None) -> list[str]:
         import httpx
 
-        from app.core.errors import ConnectionFailureError, GatewayTimeoutError
+        from app.core.errors import ConnectionFailureError, UpstreamTimeoutError
         from app.models.provider import ModelConfig
 
         ctx = ProviderContext(
@@ -495,7 +495,7 @@ class GeminiAdapter(ProviderAdapter):
                 params={"pageSize": 200},
             )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError("gemini timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError("gemini timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError("gemini unreachable", provider=self.provider_id) from exc
         if response.status_code >= 400:

@@ -77,6 +77,7 @@ from app.core.errors import (
     ServiceUnavailableError,
     UnsupportedParameterError,
     UpstreamServerError,
+    UpstreamTimeoutError,
     UpstreamUnknownError,
     ZKAIError,
 )
@@ -223,7 +224,7 @@ class ErrorInfo:
             "authentication_error": AuthenticationError,
             "permission_denied": PermissionDeniedError,
             "rate_limit_error": RateLimitError,
-            "timeout": GatewayTimeoutError,
+            "timeout": UpstreamTimeoutError,
             "connection_error": ConnectionFailureError,
             "upstream_error": UpstreamServerError,
             "overloaded": OverloadedError,
@@ -490,10 +491,16 @@ class ErrorClassifier:
 
     def _from_zkai(self, exc: ZKAIError, *, retry_after: float | None) -> ErrorInfo:
         status = getattr(exc, "http_status", 502)
-        # 必须先于下面的 ``error_type == "timeout"``：GatewayTimeoutError 的
-        # error_type 也是 "timeout"，放后面会被通用分支吃掉（2026-12-03 踩到）。
-        if isinstance(exc, GatewayTimeoutError):
+        # 必须先于下面的 ``error_type == "timeout"``：GatewayTimeoutError 和
+        # UpstreamTimeoutError 的 error_type 都是 "timeout"，放后面会被通用分支吃掉。
+        #
+        # 2026-12-03 拆分：GatewayTimeoutError = 网关自己的墙钟预算超时（不冷却、
+        # 不隔离）；UpstreamTimeoutError = 上游真的挂起（httpx.TimeoutException
+        # 包装，冷却+隔离）。混为一谈会把 NVIDIA 类挂死保护关掉。
+        if isinstance(exc, GatewayTimeoutError) and not isinstance(exc, UpstreamTimeoutError):
             return self._budget_timeout(exc.message)
+        if isinstance(exc, UpstreamTimeoutError):
+            return self._timeout(exc.message, retry_after=retry_after)
         if exc.error_type == "timeout":
             return self._timeout(exc.message, retry_after=retry_after)
         if exc.error_type == "connection_error":
@@ -556,10 +563,12 @@ class ErrorClassifier:
         这 30 秒里所有请求 0 秒失败（``no_available_credential``），两小时
         1211 次请求里 267 次（22%）就是这么死的。
 
-        与 :meth:`_timeout` 的区别是**谁的钟在响**：这里的 ``GatewayTimeoutError``
+        与 :meth:`_timeout` 的区别是**谁的钟在响**：这里的
+        ``GatewayTimeoutError`` 只由 ``Scheduler._check_wall_clock`` 抛出，
         是网关按墙钟预算主动掐断（请求太大/太慢），上游可能完全健康；而
-        ``httpx.TimeoutException`` 是上游真的挂起不返回（NVIDIA 那种），
-        那种才该冷却+隔离。混为一谈会把健康的兜底腿越罚越不可用。
+        ``UpstreamTimeoutError`` 是适配器把 ``httpx.TimeoutException`` 包装
+        后抛出的，是上游真的挂起不返回（NVIDIA 那种），那种才该冷却+隔离。
+        混为一谈会把健康的兜底腿越罚越不可用。
         """
         return ErrorInfo(
             "timeout", ErrorClass.TRANSIENT, 408, detail or "attempt time slice exhausted",

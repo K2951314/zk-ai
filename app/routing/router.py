@@ -301,9 +301,15 @@ class Router:
                 candidate.penalized = deployment.id in (unavailable or set())
                 # 2026-12-03：输入超过部署的软上限时同样降权到队尾。不是硬过滤——
                 # 所有腿都超限时它仍是最后的兜底，但正常情况下大请求先给能扛的腿。
+                #
+                # oversized 是一个**准入约束**（与 penalized 分离）：
+                # _promote_front_model / _apply_deployment_affinity / pin_first
+                # 不能把 oversized=True 的候选提回队首，除非所有候选都超限。
+                # 这防止 front_model 把超限的商汤部署硬提到第一位。
                 limit = deployment.input_token_limit
-                if limit is not None and requirement.estimated_tokens > limit:
+                if limit is not None and limit > 0 and requirement.estimated_tokens > limit:
                     candidate.penalized = True
+                    candidate.oversized = True
                 candidates.append(candidate)
 
         if not candidates:
@@ -357,6 +363,7 @@ class Router:
                 )
                 # 兜底也不能把冷却中/超限的腿提到队首（与首次打分同一判据）。
                 relaxed_candidate.penalized = candidate.penalized
+                relaxed_candidate.oversized = candidate.oversized
                 relaxed.append(relaxed_candidate)
             ordered = strategy.order(
                 relaxed,
@@ -417,8 +424,7 @@ class Router:
         oversized = [
             c.deployment.id
             for c in ordered
-            if c.deployment.input_token_limit is not None
-            and requirement.estimated_tokens > c.deployment.input_token_limit
+            if c.oversized
         ]
         if oversized:
             reason_parts.append(
@@ -427,7 +433,7 @@ class Router:
         parked = [
             c.deployment.id
             for c in ordered
-            if c.penalized and c.deployment.id not in oversized
+            if c.penalized and not c.oversized
         ]
         if parked:
             reason_parts.append(f"parked={parked[:3]}")
@@ -544,6 +550,7 @@ class Router:
             return FrontModelOutcome(None, None)
         wanted = alias.front_model
         parked: list[str] = []
+        oversized: list[str] = []
         pool: list[RoutingCandidate] = []
         for candidate in ordered:
             if candidate.model.id != wanted or not candidate.eligible:
@@ -551,8 +558,26 @@ class Router:
             if unavailable and candidate.deployment.id in unavailable:
                 parked.append(candidate.deployment.id)
                 continue
+            # 2026-12-03 P0：oversized 是准入约束——超限的 front_model 候选
+            # 不能被提到队首，否则大请求会先打商汤（注定 429）。只有**整个
+            # 候选列表**没有非 oversized 候选时才放行（兜底路径）。
+            has_non_oversized = any(
+                not c.oversized for c in ordered if c.eligible
+            )
+            if candidate.oversized and has_non_oversized:
+                oversized.append(candidate.deployment.id)
+                continue
             pool.append(candidate)
         if not pool:
+            if oversized:
+                logger.debug(
+                    "alias '%s' front_model '%s' is oversized for this request "
+                    "(deployments: %s); keeping the routed order",
+                    alias.name,
+                    wanted,
+                    "、".join(oversized),
+                )
+                return FrontModelOutcome(None, f"{wanted}(超限未提升)")
             if parked:
                 logger.debug(
                     "alias '%s' front_model '%s' is parked (cooldown/quarantine: %s); "

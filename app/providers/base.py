@@ -26,7 +26,7 @@ import httpx
 from app.core.errors import (
     BadGatewayError,
     ConnectionFailureError,
-    GatewayTimeoutError,
+    UpstreamTimeoutError,
     UpstreamUnknownError,
     ZKAIError,
 )
@@ -590,7 +590,7 @@ class ProviderAdapter(abc.ABC):
                 params=params,
             )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError(
+            raise UpstreamTimeoutError(
                 f"供应商 {self.provider_id} 超过 {self.config.timeout} 秒无响应（超时）：{exc}",
                 provider=self.provider_id,
                 model=ctx.upstream_model,
@@ -655,7 +655,7 @@ class ProviderAdapter(abc.ABC):
         try:
             response = await self.client.send(request, stream=True)
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError(
+            raise UpstreamTimeoutError(
                 f"供应商 {self.provider_id} 建立流式连接超时：{exc}",
                 provider=self.provider_id,
                 model=ctx.upstream_model,
@@ -713,7 +713,7 @@ class ProviderAdapter(abc.ABC):
                     # NDJSON (Ollama native streaming) has no prefix.
                     yield None, line.strip()
             except httpx.TimeoutException as exc:
-                raise GatewayTimeoutError(
+                raise UpstreamTimeoutError(
                     f"供应商 {self.provider_id} 流式读取中途超时：{exc}",
                     provider=self.provider_id,
                     model=ctx.upstream_model,
@@ -1050,7 +1050,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 timeout=self.request_timeout(ctx),
             )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError(f"HTTP {self.provider_id} timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError(f"HTTP {self.provider_id} timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError(
                 f"HTTP {self.provider_id} unreachable", provider=self.provider_id
@@ -1089,7 +1089,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 timeout=self.request_timeout(ctx),
             )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError(f"HTTP {self.provider_id} timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError(f"HTTP {self.provider_id} timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError(
                 f"HTTP {self.provider_id} unreachable", provider=self.provider_id

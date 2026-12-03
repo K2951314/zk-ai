@@ -292,7 +292,7 @@ class OllamaAdapter(ProviderAdapter):
     async def list_models(self, credential: CredentialRuntime | None = None) -> list[str]:
         import httpx
 
-        from app.core.errors import ConnectionFailureError, GatewayTimeoutError
+        from app.core.errors import ConnectionFailureError, UpstreamTimeoutError
         from app.models.provider import ModelConfig
 
         ctx = ProviderContext(
@@ -308,7 +308,7 @@ class OllamaAdapter(ProviderAdapter):
                 timeout=self.request_timeout(ctx),
             )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError("ollama timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError("ollama timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError("ollama unreachable", provider=self.provider_id) from exc
         if response.status_code >= 400:

@@ -607,7 +607,7 @@ class AnthropicAdapter(ProviderAdapter):
         )
         import httpx
 
-        from app.core.errors import ConnectionFailureError, GatewayTimeoutError
+        from app.core.errors import ConnectionFailureError, UpstreamTimeoutError
 
         try:
             response = await self.client.get(
@@ -624,7 +624,7 @@ class AnthropicAdapter(ProviderAdapter):
                     timeout=self.request_timeout(ctx),
                 )
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError("anthropic timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError("anthropic timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError("anthropic unreachable", provider=self.provider_id) from exc
         if response.status_code >= 400:
@@ -656,7 +656,7 @@ class AnthropicAdapter(ProviderAdapter):
         )
         import httpx
 
-        from app.core.errors import ConnectionFailureError, GatewayTimeoutError
+        from app.core.errors import ConnectionFailureError, UpstreamTimeoutError
 
         async def fetch(headers: dict[str, str]) -> httpx.Response:
             return await self.client.get(
@@ -670,7 +670,7 @@ class AnthropicAdapter(ProviderAdapter):
                 bearer["Authorization"] = f"Bearer {credential.secret}"
                 response = await fetch(bearer)
         except httpx.TimeoutException as exc:
-            raise GatewayTimeoutError("anthropic timeout", provider=self.provider_id) from exc
+            raise UpstreamTimeoutError("anthropic timeout", provider=self.provider_id) from exc
         except httpx.TransportError as exc:
             raise ConnectionFailureError("anthropic unreachable", provider=self.provider_id) from exc
         if response.status_code >= 400:

@@ -182,7 +182,7 @@ class Scheduler:
         sleeper: Sleeper | None = None,
         request_timeout: float = 120.0,
         max_input_tokens: int = 0,
-        max_request_seconds: float = 300.0,
+        max_request_seconds: float = 450.0,
     ) -> None:
         self.router = router
         self.pool = pool
@@ -202,8 +202,10 @@ class Scheduler:
         #: **十几分钟收不到任何字节**，连一个错误都没有——因为每次尝试都「还没超」
         #: 所以调度器认为还有预算。次数闸看不见这种「每次都刚好不超、合计一小时」。
         #:
-        #: 默认 300s = 现役最大上游超时（商汤 300s）再留一点余量：一次**成功**的
-        #: 慢生成不会被误杀，只有「反复失败累计」会被截断。截断时抛
+        #: 默认 450s = Settings.max_request_seconds 的单一来源（2026-12-03
+        #: 统一，此前构造函数默认 300 与 Settings 的 450 不一致）。450s 给
+        #: 出 145s 时间片，覆盖大请求的正常耗时。一次**成功**的慢生成不会被
+        #: 误杀，只有「反复失败累计」会被截断。截断时抛
         #: ``GatewayTimeoutError``，客户端终于能看到一个可操作的错误。
         self.max_request_seconds = max(0.0, max_request_seconds)
         #: Deployment-level cooldowns applied by 529/503 style errors.
@@ -348,17 +350,26 @@ class Scheduler:
         ``preserve_front=True``（alias.pin_first）时**不许动 index 0**：
         运营者热切换链首是显式指令，必须立刻生效；粘性是偏好，不能盖指令。
         （2026-10-24：热切换测试被粘性打红，暴露了这个优先级。）
+
+        2026-12-03 P0：oversized 候选不能被粘性提回队首——粘性是偏好不是
+        准入，超限的部署即使上次成功过也不该再接大请求（商汤 15 万+ token
+        冷请求必 429）。除非所有候选都 oversized（兜底路径）。
         """
         preferred = self._preferred_deployment(session_key)
         if not preferred:
             return None
         start = 1 if preserve_front else 0
+        # 检查是否所有候选都 oversized（兜底路径）
+        all_oversized = all(
+            getattr(c, "oversized", False) for c in candidates if getattr(c, "eligible", False)
+        )
         for index, candidate in enumerate(candidates):
             if (
                 index > start
                 and candidate.eligible
                 and candidate.deployment.id == preferred
                 and not self.deployment_cooling_down(preferred)
+                and (not getattr(candidate, "oversized", False) or all_oversized)
             ):
                 candidates.insert(start, candidates.pop(index))
                 return preferred
@@ -457,6 +468,9 @@ class Scheduler:
         every key 429 within the same minute, evenly distributed 20-28 times).
         Capping the provider counts what actually matters - concurrent prefills
         hitting the same upstream.
+
+        2026-12-03 P1：配置值非法时 fail-closed（保守默认 1），不 fail-open。
+        安全阀类配置返回 None = 不限制，等于保护机制失效打开。
         """
         raw = (provider.options or {}).get("max_concurrency")
         if raw is None:
@@ -464,7 +478,12 @@ class Scheduler:
         try:
             cap = int(raw)
         except (TypeError, ValueError):
-            return None
+            logger.warning(
+                "provider %s max_concurrency 配置值非法 (%r)，采用保守默认 1",
+                provider.id,
+                raw,
+            )
+            return 1
         return cap if cap > 0 else None
 
     def _inflight_counts(self) -> dict[str, int]:
@@ -511,6 +530,45 @@ class Scheduler:
         if limiter is None:
             return True
         return limiter.admit(provider.id, credential.id, credential.tags)
+
+    async def _try_admit(
+        self, provider: ProviderConfig, credential: CredentialRuntime, *, wall_start: float
+    ) -> bool:
+        """``_admit`` with a bounded short wait when the concurrency cap is hit.
+
+        2026-12-03 P1：并发闸到顶时不 0 秒甩给下游——做一次有界短等待（上限
+        ``concurrency_wait_seconds``，默认 2s，不越过墙钟），等一个在飞请求
+        拿到首块释放名额。只有仍然到顶才返回 False 让故障转移接管。
+
+        动机：``max_concurrency: 2`` 会无条件把压力转嫁给 AMD/魔搭，可能把
+        429 换成更长的延迟。短等待让同供应商的下一个凭据有机会接活，而不是
+        瞬间跳到唯一兜底腿。
+        """
+        cap = self._concurrency_cap(provider)
+        if cap is None:
+            return self._admit(provider, credential)
+        if self._inflight_counts().get(provider.id, 0) < cap:
+            return self._admit(provider, credential)
+        # 到顶了：有界短等待
+        wait = self.policy.concurrency_wait_seconds
+        if wait <= 0:
+            return self._admit(provider, credential)
+        remaining_budget = (
+            self.max_request_seconds - (time.time() - wall_start)
+            if self.max_request_seconds > 0
+            else wait
+        )
+        if remaining_budget <= 0:
+            return self._admit(provider, credential)
+        actual_wait = min(wait, remaining_budget)
+        logger.info(
+            "provider %s at concurrency cap %d, waiting %.1fs for a slot",
+            provider.id,
+            cap,
+            actual_wait,
+        )
+        await self._sleep(actual_wait)
+        return self._admit(provider, credential)
 
     def _note_tokens(
         self, provider: ProviderConfig, credential: CredentialRuntime, usage: Usage
@@ -816,7 +874,8 @@ class Scheduler:
             for credential in credentials:
                 # Admit at the actual dispatch point (not at selection): failover
                 # keys that never get tried must not burn their quota.
-                if not self._admit(candidate.provider, credential):
+                # 2026-12-03 P1：并发闸到顶时有界短等待，不 0 秒甩给下游。
+                if not await self._try_admit(candidate.provider, credential, wall_start=wall_start):
                     continue
                 retries_done = 0
                 # Which loop should we leave when this credential gives up?
@@ -1054,7 +1113,8 @@ class Scheduler:
                 continue
 
             for credential in credentials:
-                if not self._admit(candidate.provider, credential):
+                # 2026-12-03 P1：并发闸到顶时有界短等待，不 0 秒甩给下游。
+                if not await self._try_admit(candidate.provider, credential, wall_start=wall_start):
                     continue
                 next_step = _Next.RETRY
                 while True:

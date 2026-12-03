@@ -180,6 +180,32 @@ class ServiceUnavailableError(UpstreamServerError):
 
 
 class GatewayTimeoutError(RequestTimeoutError):
+    """网关自身的墙钟预算超时——不是上游坏了。
+
+    只由 ``Scheduler._check_wall_clock`` 抛出，语义是「这个请求在所有渠道上
+    累计花了太久、不再重试」。上游可能完全健康，所以 classifier 给它的
+    冷却范围是 ``none``（不冷却部署、不计入隔离）。
+
+    与 :class:`UpstreamTimeoutError` 的区别是「谁的钟在响」：这里的钟是
+    网关自己的预算在倒计时；而 ``UpstreamTimeoutError`` 是上游真的挂起
+    不返回（httpx.TimeoutException），那种才该冷却+隔离。
+    """
+
+    http_status = 504
+
+
+class UpstreamTimeoutError(RequestTimeoutError):
+    """上游真的超时了（httpx.TimeoutException 包装）。
+
+    适配器在 ``_post_json`` / ``_stream_lines`` 里把 ``httpx.TimeoutException``
+    包装成这个异常，语义是「上游在配置的超时时间内没有返回任何内容」。
+    classifier 给它的冷却范围是 ``deployment``（冷却+计入隔离），因为
+    反复超时说明这个部署确实不可用（NVIDIA glm-5.3 那种 60s 挂死）。
+
+    与 :class:`GatewayTimeoutError` 的区别见后者的文档——同一个 ``error_type``
+    （``timeout``），但 ``isinstance`` 分支不同，classifier 据此区分冷却语义。
+    """
+
     http_status = 504
 
 

@@ -40,6 +40,9 @@ models:
         priority: 120
         context_window: 1000000
         max_output_tokens: 32768
+        # 商汤 429 是账号级 tpm/rpm：单请求 5 万 token 冷请求能过，
+        # 15 万+ 冷请求必 429。设此值让超大请求降权到队尾。
+        input_token_limit: 100000
         capabilities:
           vision: 9.5
       # 部署 2：Kimi 官方平台兜底（需开通 moonshot provider）

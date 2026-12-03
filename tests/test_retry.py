@@ -716,7 +716,7 @@ def test_budget_timeout_does_not_cool_the_deployment() -> None:
     超时后冷却 30s，而它是链上唯一兜底腿 —— 这 30 秒里请求 0 秒失败。
     区分依据是「谁的钟在响」：网关掐断 vs 上游挂起。
     """
-    from app.core.errors import GatewayTimeoutError
+    from app.core.errors import GatewayTimeoutError, UpstreamTimeoutError
 
     classifier = ErrorClassifier()
     budget = classifier.classify(GatewayTimeoutError("attempt time slice exhausted"))
@@ -725,19 +725,32 @@ def test_budget_timeout_does_not_cool_the_deployment() -> None:
     assert budget.cooldown_seconds == 0.0
     assert budget.switch_provider is True, "仍要故障转移到下一条腿"
 
-    upstream = classifier.classify(httpx.ReadTimeout("upstream hung"))
-    assert upstream.error_type == "timeout"
-    assert upstream.cooldown_scope == "deployment", "上游挂起仍要冷却，否则 NVIDIA 那种会反复撞"
+    # 适配器包装后的上游超时（UpstreamTimeoutError）必须走冷却+隔离路径——
+    # 2026-12-03 P0 回归：此前适配器也用 GatewayTimeoutError 包装上游超时，
+    # classifier 一刀切全归为 budget timeout，把 NVIDIA 类挂死保护关掉了。
+    upstream_wrapped = classifier.classify(UpstreamTimeoutError("upstream hung"))
+    assert upstream_wrapped.error_type == "timeout"
+    assert upstream_wrapped.cooldown_scope == "deployment", "上游挂起仍要冷却"
+    assert upstream_wrapped.cooldown_seconds > 0
+
+    # 原始 httpx 异常（不经过适配器包装）也必须走冷却路径
+    upstream_raw = classifier.classify(httpx.ReadTimeout("upstream hung"))
+    assert upstream_raw.error_type == "timeout"
+    assert upstream_raw.cooldown_scope == "deployment", "上游挂起仍要冷却，否则 NVIDIA 那种会反复撞"
 
 
 def test_budget_timeout_is_not_quarantine_worthy() -> None:
     """连续的大请求超时不该把唯一兜底腿隔离掉。"""
-    from app.core.errors import GatewayTimeoutError
+    from app.core.errors import GatewayTimeoutError, UpstreamTimeoutError
     from app.routing.scheduler import is_quarantine_worthy
 
     classifier = ErrorClassifier()
     budget = classifier.classify(GatewayTimeoutError("slice"))
     assert is_quarantine_worthy(budget) is False
 
-    upstream = classifier.classify(httpx.ReadTimeout("hung"))
-    assert is_quarantine_worthy(upstream) is True, "上游挂起仍要计入隔离"
+    # 适配器包装后的上游超时仍要计入隔离——P0 回归钉这条
+    upstream_wrapped = classifier.classify(UpstreamTimeoutError("hung"))
+    assert is_quarantine_worthy(upstream_wrapped) is True, "上游挂起仍要计入隔离"
+
+    upstream_raw = classifier.classify(httpx.ReadTimeout("hung"))
+    assert is_quarantine_worthy(upstream_raw) is True, "上游挂起仍要计入隔离"

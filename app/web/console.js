@@ -1748,6 +1748,7 @@ function openModelModal(modelId, prefill) {
   const DEP_PRESERVE = [
     "weight", "capabilities", "request_requires", "price_source",
     "supported_params", "options", "tags", "reasoning_effort_default",
+    "input_token_limit",
   ];
   const parseEfforts = (raw) => String(raw || "")
     .split(",").map(s => s.trim()).filter(Boolean);

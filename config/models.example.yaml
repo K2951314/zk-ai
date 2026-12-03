@@ -57,6 +57,9 @@ models:
         # request_requires: {reasoning: 4.0}
         # 该部署允许的最大输出 token
         max_output_tokens: 8192
+        # 输入 token 软上限（可选）：超过此值的请求会被降权到队尾，优先
+        # 给能扛的部署。不是硬过滤——所有部署都超限时仍会兜底。0/不填 = 不限制。
+        # input_token_limit: 100000
         # 输入价格（美元 / 百万 token），仅用于统计
         input_cost_per_mtok: 1.25
         output_cost_per_mtok: 10.0

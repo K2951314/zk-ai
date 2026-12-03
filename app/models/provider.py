@@ -177,8 +177,10 @@ class DeploymentConfig(BaseModel):
     #: tpm/rpm，单请求 5 万 token 的冷请求能过，15 万+ 冷请求必 429；
     #: 而一次 429 会让该账号进入上游惩罚冷却，连累后续小请求。大请求先打
     #: 商汤等于用一个注定失败的往返换账号污染，不如直接给能扛的腿。
-    #: ``None``（默认）= 不限制。
-    input_token_limit: int | None = None
+    #: ``None``（默认）= 不限制。``0`` 等同于 ``None``（不限制）——与项目
+    #: 既有约定一致（额度写 0 是「不限制」的明确意图，见 docs/额度与限流.md），
+    #: 所以校验用 ``ge=0`` 而不是 ``gt=0``：写 0 不该让整个配置 reload 失败。
+    input_token_limit: int | None = Field(default=None, ge=0)
     #: USD per 1M tokens, informational (used for cost statistics).
     input_cost_per_mtok: float = 0.0
     output_cost_per_mtok: float = 0.0

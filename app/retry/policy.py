@@ -51,6 +51,9 @@ class RetryPolicy:
     retry_client_errors: bool = False
     #: Honour provider ``Retry-After`` headers within the delay cap.
     respect_retry_after: bool = True
+    #: 2026-12-03 P1：并发闸到顶时的有界短等待秒数。0 = 旧行为（0 秒跳过）。
+    #: 不越过墙钟预算。让一个在飞请求拿到首块释放名额，而不是瞬间跳到兜底腿。
+    concurrency_wait_seconds: float = 2.0
     options: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

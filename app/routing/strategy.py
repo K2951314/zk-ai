@@ -33,6 +33,13 @@ class RoutingCandidate:
     #: 只降权、不过滤——保留完整故障转移链，避免"全冷却时零候选"。
     #: 值来自 Router.plan(unavailable=...)，Router 依旧不做 I/O。
     penalized: bool = False
+    #: 2026-12-03：输入超过部署的 ``input_token_limit`` 软上限。
+    #: 与 ``penalized`` 分离：``penalized`` 还包括冷却/隔离，而 ``oversized``
+    #: 是一个**准入约束**——``_promote_front_model`` / ``_apply_deployment_affinity``
+    #: / ``pin_first`` 都不能把 ``oversized=True`` 的候选提回队首，除非所有
+    #: 候选都 oversized（兜底路径）。这防止 front_model 把超限部署硬提到
+    #: 第一位，让大请求先打商汤（注定 429）。
+    oversized: bool = False
     #: Position of the candidate's model inside the alias target list. Alias order
     #: is an explicit operator decision, so ``priority`` selection honours it first.
     target_index: int = 0
@@ -68,6 +75,7 @@ class RoutingCandidate:
             "score": self.score,
             "eligible": self.eligible,
             "penalized": self.penalized,
+            "oversized": self.oversized,
             "gates_failed": self.gates_failed,
             "reason": self.reason(),
         }
