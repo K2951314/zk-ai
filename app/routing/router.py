@@ -299,6 +299,11 @@ class Router:
                 # 先接活。以前 unavailable 只用于 front_model 提升，排序看不到它，
                 # 额度耗尽 9.7h 的腿仍排队首被白跳一次。
                 candidate.penalized = deployment.id in (unavailable or set())
+                # 2026-12-03：输入超过部署的软上限时同样降权到队尾。不是硬过滤——
+                # 所有腿都超限时它仍是最后的兜底，但正常情况下大请求先给能扛的腿。
+                limit = deployment.input_token_limit
+                if limit is not None and requirement.estimated_tokens > limit:
+                    candidate.penalized = True
                 candidates.append(candidate)
 
         if not candidates:
@@ -350,8 +355,8 @@ class Router:
                     card=card,
                     target_index=candidate.target_index,
                 )
-                # 兜底也不能把冷却中的腿提到队首（与首次打分同一判据）。
-                relaxed_candidate.penalized = candidate.deployment.id in (unavailable or set())
+                # 兜底也不能把冷却中/超限的腿提到队首（与首次打分同一判据）。
+                relaxed_candidate.penalized = candidate.penalized
                 relaxed.append(relaxed_candidate)
             ordered = strategy.order(
                 relaxed,
@@ -409,7 +414,21 @@ class Router:
         blocked = [c.deployment.id for c in ordered if not c.eligible]
         if blocked:
             reason_parts.append(f"gated_out={blocked[:3]}")
-        parked = [c.deployment.id for c in ordered if c.penalized]
+        oversized = [
+            c.deployment.id
+            for c in ordered
+            if c.deployment.input_token_limit is not None
+            and requirement.estimated_tokens > c.deployment.input_token_limit
+        ]
+        if oversized:
+            reason_parts.append(
+                f"oversized_for={oversized[:3]} (~{requirement.estimated_tokens} tokens)"
+            )
+        parked = [
+            c.deployment.id
+            for c in ordered
+            if c.penalized and c.deployment.id not in oversized
+        ]
         if parked:
             reason_parts.append(f"parked={parked[:3]}")
 

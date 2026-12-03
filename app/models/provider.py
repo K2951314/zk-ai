@@ -169,6 +169,16 @@ class DeploymentConfig(BaseModel):
     #: Empty (default) = consider this deployment for every request, exactly
     #: the behaviour before this field existed.
     request_requires: dict[str, float] = Field(default_factory=dict)
+    #: 输入 token 软上限：估算输入超过这个数时，该部署**降权到队尾**（不是
+    #: 硬过滤，仍留在故障转移链里兜底）。
+    #:
+    #: 与 ``request_requires`` 的区别：后者看「请求要什么能力」，这个看
+    #: 「请求有多大」。存在的理由（2026-12-03 实测）：商汤的 429 是账号级
+    #: tpm/rpm，单请求 5 万 token 的冷请求能过，15 万+ 冷请求必 429；
+    #: 而一次 429 会让该账号进入上游惩罚冷却，连累后续小请求。大请求先打
+    #: 商汤等于用一个注定失败的往返换账号污染，不如直接给能扛的腿。
+    #: ``None``（默认）= 不限制。
+    input_token_limit: int | None = None
     #: USD per 1M tokens, informational (used for cost statistics).
     input_cost_per_mtok: float = 0.0
     output_cost_per_mtok: float = 0.0

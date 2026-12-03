@@ -1307,3 +1307,63 @@ def test_the_routing_reason_says_when_the_front_model_was_parked() -> None:
 
 def _ids(decision) -> list[str]:
     return [c.model.id for c in decision.candidates if c.eligible]
+
+
+def test_oversized_input_demotes_a_deployment_with_a_token_limit() -> None:
+    """输入超过部署软上限时降权到队尾，但**不删除**（仍是兜底）。
+
+    2026-12-03 商汤实测：单请求 5 万 token 的冷请求能过，15 万+ 必 429，
+    而一次 429 会让账号进上游惩罚冷却、连累后续小请求。所以大请求不该先
+    打它——但也不能从链里删掉，否则所有腿都超限时请求直接无候选。
+    """
+    from app.models.provider import CapabilityScores, DeploymentConfig, ModelConfig
+
+    scores = CapabilityScores(
+        coding=5.0,
+        reasoning=5.0,
+        tool_use=5.0,
+        vision=0.0,
+        long_context=5.0,
+        structured_output=5.0,
+        speed=5.0,
+        cost=5.0,
+    )
+    model = ModelConfig(
+        id="m",
+        enabled=True,
+        context_window=1_000_000,
+        capabilities=scores,
+        deployments=[
+            DeploymentConfig(
+                id="dep-limited",
+                provider_id="fake",
+                model="m",
+                priority=100,
+                context_window=1_000_000,
+                input_token_limit=100_000,
+            ),
+            DeploymentConfig(
+                id="dep-free",
+                provider_id="fake",
+                model="m",
+                priority=90,
+                context_window=1_000_000,
+            ),
+        ],
+    )
+    router = Router(make_config(providers=[make_provider("fake")], models=[model]))
+
+    small = ChatCompletionRequest(
+        model="m", messages=[ChatMessage(role="user", content="hi")]
+    )
+    small_order = [c.deployment.id for c in router.plan(small).candidates]
+    assert small_order[0] == "dep-limited", f"小请求不该被降权：{small_order}"
+
+    big = ChatCompletionRequest(
+        model="m", messages=[ChatMessage(role="user", content="x" * 500_000)]
+    )
+    plan = router.plan(big)
+    big_order = [c.deployment.id for c in plan.candidates]
+    assert big_order[-1] == "dep-limited", f"超限部署必须降到队尾：{big_order}"
+    assert len(big_order) == 2, "降权不能把部署从故障转移链里删掉"
+    assert "oversized_for" in plan.reason, plan.reason
