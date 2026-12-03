@@ -92,6 +92,23 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   15 万+ 冷请求必 429，而一次 429 会让账号进上游惩罚冷却、连累后续小请求。
   **别把「429」笼统归给并发或 TPM**：单把 Key 单请求 25 万 token 实测能成功
   （8.6 秒），并发闸当天一次都没触发过。
+- **魔搭的 `insufficient balance` 不等于「额度耗尽到重置点」，别给它配
+  `quota_reset_at`**（2026-12-03 实测，比商汤那条更贵）：当天 10:08 上游报
+  insufficient balance，网关按 `quota_reset_at` 长休到次日；但 **19:15 直接打上游
+  10/10 全部 200**，额度一直在。也就是说这句对魔搭更像**临时不可用**（上游容量/
+  并发保护），不是「200 粒用完了」。长休的代价是**白封一整天**：每天下午所有请求
+  只能落到 AMD 的 8.3 tok/s。去掉后走 `quota_cooldown`（30 分钟）试探恢复，试探被
+  拒不消耗额度。改完当天 80 秒内魔搭恢复接单 19 次、0 次 `no_available_credential`。
+  教训与商汤那条同源：**「上游说了什么」和「它实际还能不能用」是两件事，后者只能
+  用一次真实请求验证**。顺手踩到的坑：`options:` 下只有 `quota_reset_at` 一项时，
+  把它注释掉会让 `options` 变成 `None`，pydantic 报 `dict_type` 且**整个 reload 失败**
+  （保留旧配置、日志只写「自动 reload 失败」）——要写成 `options: {}`。
+- **魔搭的 `moonshotai/Kimi-K3.1-Pro` 目前没有 provider，改上下文长度毫无意义**
+  （2026-12-03 实测）：小请求直接 400 `Model id ... has no provider supported`，
+  0.2 秒秒拒；同一时刻 DeepSeek 正常 200。它从上线起就 0 次成功（配置里
+  `context_window: 128000` 是个从未生效的数字）。**不要为了「按次计费所以用大杯
+  更划算」去配它**——先验证模型能调通，再看扣费和上下文。魔搭上真正该用的是
+  DeepSeek-V4.1-Flash（1 粒/次、1M 窗口、132 tok/s）。
 - **网关和积分消耗器共用同一批商汤 Key**：`config/providers.yaml` 的
   `sensenova-02` 用的就是 `SENSENOVA_API_KEY_02`，而消耗器 `config/burner.yaml` 的
   `only:` 列的是 `SENSENOVA_API_KEY_01`~`_09`（2026-10-05 统一改名，原 `_10` 值移到 `_01`）。
