@@ -158,6 +158,14 @@ def is_quarantine_worthy(info: ErrorInfo) -> bool:
     """
     if info.http_status in (404, 410) or info.error_type in {"model_not_found", "model_gone"}:
         return True
+    # 2026-12-03：网关自己的时间片掐断（cooldown_scope="none" 的 timeout）
+    # 不是「部署坏了」，是「这个请求太大、这条腿 prefill 太久」。AMD 处理
+    # 10~20 万 token 要 68 秒、逼近 95 秒时间片，偶发超时；若计入隔离，
+    # 唯一的兜底腿会在 3 次大请求后被屏蔽 60 秒，整条链随之失败
+    # （实测两小时 267/1211 = 22% 请求 0 秒失败）。上游真的挂起
+    # （httpx.TimeoutException）仍走 deployment 冷却与隔离，不受影响。
+    if info.error_type == "timeout" and info.cooldown_scope == "none":
+        return False
     return info.error_class in {ErrorClass.TRANSIENT, ErrorClass.AVAILABILITY}
 
 

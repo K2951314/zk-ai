@@ -512,9 +512,10 @@ async def test_a_slow_leg_cannot_consume_the_whole_wall_clock_budget(
         await harness.service.chat(request, request_id="req-budget")
         calls = harness.all_calls()
         first = calls[0]["attempt_timeout"]
-        # 300s 预算 / 2 条腿 - 5s 余量 = ~145s，且必须远小于 300s 全额。
-        assert 0 < first <= 300.0
-        assert first < 200.0, f"第一条腿拿到了 {first}s，等于没给后面的腿留预算"
+        # 2026-12-03 预算从 300 提到 450：450s / 2 条腿 - 5s 余量 = ~220s，
+        # 仍必须显著小于全额，否则第一条慢腿会把后面的腿饿死。
+        assert 0 < first <= 450.0
+        assert first < 450.0 * 0.75, f"第一条腿拿到了 {first}s，等于没给后面的腿留预算"
     finally:
         await harness.container.shutdown()
 
@@ -703,3 +704,40 @@ async def test_throttled_exhaustion_tells_the_client_when_to_come_back(provider_
         assert excinfo.value.retry_after > 0
     finally:
         await harness.container.shutdown()
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-03：网关自己的时间片掐断 ≠ 上游坏了
+# --------------------------------------------------------------------------- #
+def test_budget_timeout_does_not_cool_the_deployment() -> None:
+    """`GatewayTimeoutError`（我们的墙钟掐断）只换腿，不冷却部署。
+
+    实测背景：AMD 处理 10~20 万 token 的 prefill 要 68s、逼近 95s 时间片，
+    超时后冷却 30s，而它是链上唯一兜底腿 —— 这 30 秒里请求 0 秒失败。
+    区分依据是「谁的钟在响」：网关掐断 vs 上游挂起。
+    """
+    from app.core.errors import GatewayTimeoutError
+
+    classifier = ErrorClassifier()
+    budget = classifier.classify(GatewayTimeoutError("attempt time slice exhausted"))
+    assert budget.error_type == "timeout"
+    assert budget.cooldown_scope == "none", "网关自己的掐断不该冷却部署"
+    assert budget.cooldown_seconds == 0.0
+    assert budget.switch_provider is True, "仍要故障转移到下一条腿"
+
+    upstream = classifier.classify(httpx.ReadTimeout("upstream hung"))
+    assert upstream.error_type == "timeout"
+    assert upstream.cooldown_scope == "deployment", "上游挂起仍要冷却，否则 NVIDIA 那种会反复撞"
+
+
+def test_budget_timeout_is_not_quarantine_worthy() -> None:
+    """连续的大请求超时不该把唯一兜底腿隔离掉。"""
+    from app.core.errors import GatewayTimeoutError
+    from app.routing.scheduler import is_quarantine_worthy
+
+    classifier = ErrorClassifier()
+    budget = classifier.classify(GatewayTimeoutError("slice"))
+    assert is_quarantine_worthy(budget) is False
+
+    upstream = classifier.classify(httpx.ReadTimeout("hung"))
+    assert is_quarantine_worthy(upstream) is True, "上游挂起仍要计入隔离"

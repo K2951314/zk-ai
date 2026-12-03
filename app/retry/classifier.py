@@ -490,6 +490,10 @@ class ErrorClassifier:
 
     def _from_zkai(self, exc: ZKAIError, *, retry_after: float | None) -> ErrorInfo:
         status = getattr(exc, "http_status", 502)
+        # 必须先于下面的 ``error_type == "timeout"``：GatewayTimeoutError 的
+        # error_type 也是 "timeout"，放后面会被通用分支吃掉（2026-12-03 踩到）。
+        if isinstance(exc, GatewayTimeoutError):
+            return self._budget_timeout(exc.message)
         if exc.error_type == "timeout":
             return self._timeout(exc.message, retry_after=retry_after)
         if exc.error_type == "connection_error":
@@ -526,9 +530,9 @@ class ErrorClassifier:
             )
         if isinstance(exc, (BadGatewayError, ServiceUnavailableError)):
             return self._by_status(status or 503, exc.message)
-        if isinstance(exc, (UpstreamServerError,)):
+        if isinstance(exc, UpstreamServerError):
             return self._by_status(status or 500, exc.message)
-        if isinstance(exc, (RequestTimeoutError, GatewayTimeoutError)):
+        if isinstance(exc, RequestTimeoutError):
             return self._timeout(exc.message)
         return ErrorInfo(
             exc.error_type, ErrorClass.INTERNAL, status or 502, exc.message,
@@ -542,6 +546,26 @@ class ErrorClassifier:
             retryable=True, switch_credential=False, switch_provider=True,
             cooldown_scope="deployment", cooldown_seconds=self.deployment_cooldown,
             client_status=504, retry_after=retry_after,
+        )
+
+    def _budget_timeout(self, detail: str) -> ErrorInfo:
+        """**我们自己**的时间片掐断，不是上游坏了——只换腿，不冷却部署。
+
+        2026-12-03 实测：AMD 处理 10~20 万 token 的 prefill 要 68 秒，逼近
+        95 秒的尝试时间片；偶尔超时后它被冷却 30 秒，而它是链上唯一的兜底腿，
+        这 30 秒里所有请求 0 秒失败（``no_available_credential``），两小时
+        1211 次请求里 267 次（22%）就是这么死的。
+
+        与 :meth:`_timeout` 的区别是**谁的钟在响**：这里的 ``GatewayTimeoutError``
+        是网关按墙钟预算主动掐断（请求太大/太慢），上游可能完全健康；而
+        ``httpx.TimeoutException`` 是上游真的挂起不返回（NVIDIA 那种），
+        那种才该冷却+隔离。混为一谈会把健康的兜底腿越罚越不可用。
+        """
+        return ErrorInfo(
+            "timeout", ErrorClass.TRANSIENT, 408, detail or "attempt time slice exhausted",
+            retryable=True, switch_credential=False, switch_provider=True,
+            cooldown_scope="none", cooldown_seconds=0.0,
+            client_status=504,
         )
 
     def _connection(self, detail: str) -> ErrorInfo:

@@ -70,9 +70,11 @@ request:
   # 会绕过它；这道闸按 token 算，是真正的上下文护栏。改完随 reload 热生效。
   max_input_tokens: ${ZKAI_MAX_INPUT_TOKENS:-0}
   # 单次客户端请求的墙钟预算（秒），0 = 关闭。次数上限管不住「每次尝试都
-  # 没超、累计十几分钟」的形状，这道闸管。默认 300 = 现役最大上游超时留余量，
+  # 没超、累计十几分钟」的形状，这道闸管。默认 450 = 现役最大上游超时留余量，
   # 一次成功的慢生成不会被误杀。改完随 reload 热生效。
-  max_request_seconds: ${ZKAI_MAX_REQUEST_SECONDS:-300}
+  # 2026-12-03 从 300 提到 450：300s 按 3 条腿均分只剩 95s 时间片，AMD 处理
+  # 10~20 万 token 的 prefill 实测 68s、长尾越界，被掐断后还会连锁冷却。
+  max_request_seconds: ${ZKAI_MAX_REQUEST_SECONDS:-450}
   # 历史裁剪预算（估算 tokens）。0 = 关闭。
   # zk-auto / Codex 客户端每轮重发整段对话，turn 30 要为 turn 1..29 再付一遍，
   # 而实测 84% 的工具轮是再也不会被引用的 ack/diff/status 机械轮。开启后
