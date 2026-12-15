@@ -2265,9 +2265,45 @@ const CG_CLIENTS = [
 
 function cgDeploy() { return (cgState && cgState.deploy) || {}; }
 
+// 浏览器地址栏是「当前真正能用的入口」的唯一动态真相源：网关在反代后面
+// 只听得到回环，看不到公网 IP / https / 路径前缀，服务端自动探测必然猜错
+// （见 settings.py 的 public_base_url 注释）。而运营者打开控制台用的地址
+// 本身就是可用入口，换服务器后自动指向新机，不用改任何配置。
+function cgBrowserBase() {
+  // 控制台挂在 /ui（反代下可能是 /zkai/ui，还有 /ui/events 等子路由）：
+  // 剥掉 /ui 及其后缀就是入口前缀。按整段匹配，避免把恰好含 ui 字母的
+  // 前缀（如 /zkui）误剥。
+  const m = location.pathname.match(/^(.*?)\/ui(?:\/|$)/);
+  return location.origin + (m ? m[1] : "");
+}
+function cgUrlHost(u) {
+  try { return new URL(u).hostname; } catch { return ""; }
+}
+function cgIsLoopback(h) {
+  return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+}
+function cgIsUnusableHost(h) {
+  // 回环与通配绑定地址都不能抄给客户端：0.0.0.0 是「听所有网卡」，不是入口。
+  // 本机零配置（ZKAI_HOST=0.0.0.0、未配公网入口）的回落值正是这种。
+  return cgIsLoopback(h) || h === "0.0.0.0" || h === "::" || h === "[::]";
+}
+
 function cgPublicUrl() {
   const d = cgDeploy();
-  if (d.client_base_url) return d.client_base_url;
+  const configured = d.client_base_url || "";
+  const cfgHost = cgUrlHost(configured);
+  const here = location.hostname;
+  // 显式配置优先——它是服务端真相源（/health、base_url 校验都消费它），
+  // 前端不静默覆盖。可用地址（非回环/非通配）永远直接返回，SSH 隧道
+  // 开控制台也不会被换掉。
+  if (configured && !cgIsUnusableHost(cfgHost)) return configured;
+  // 配置缺失或不可用（回环/通配回落）：非回环访问按浏览器当前入口推导
+  // （2026-12-15，换机后 .env 带旧 IP 的事故催生）——把 127.0.0.1 或
+  // 0.0.0.0 抄给远程客户端必然打不开。
+  if (!cgIsLoopback(here)) return cgBrowserBase() + "/v1";
+  // 本机访问：回环配置原样保留（服务器回环入口也是合法的本机地址），
+  // 通配/空配置给可抄的回环 + 网关端口。
+  if (configured && cgIsLoopback(cfgHost)) return configured;
   const port = (cgState && cgState.gateway && cgState.gateway.port) || 8317;
   return "http://127.0.0.1:" + port + "/v1";
 }
@@ -2466,6 +2502,7 @@ async function openChatGptModal() {
         <label class="wide">base_url<input id="cg-pub-base" readonly></label>
         <label class="wide">令牌（环境变量名 = 值）<input id="cg-pub-token" readonly></label>
       </div>
+      <div id="cg-url-warn" class="small" style="display:none;margin-top:6px;line-height:1.7"></div>
       <div class="modal-actions" style="margin-top:0">
         <button id="cg-btn-copyurl">📋 复制 base_url</button>
         <button id="cg-btn-copytoken">📋 复制令牌值</button>
@@ -2608,6 +2645,32 @@ function cgFill(r) {
 
   // ---- 公网区 ----
   $("#cg-pub-base").value = cgPublicUrl();
+  // 入口漂移告警：换服务器后 .env 的 ZKAI_PUBLIC_BASE_URL 没更新时，面板
+  // 会静默给出旧地址（2026-11-16 换机实战踩过）。把不一致说出来；走了
+  // 推导兜底时也说明依据，免得运营者把推导值当成已配置的值。
+  const urlWarn = $("#cg-url-warn");
+  const configured = dep.client_base_url || "";
+  const cfgHost = cgUrlHost(configured);
+  const here = location.hostname;
+  if (cfgHost && !cgIsUnusableHost(cfgHost) && !cgIsLoopback(here) && cfgHost !== here) {
+    urlWarn.className = "small";
+    urlWarn.style.color = "var(--err)";
+    urlWarn.style.display = "";
+    urlWarn.innerHTML =
+      `⚠ 配置的公网入口（<code>${esc(cfgHost)}</code>）与当前访问控制台用的地址（<code>${esc(here)}</code>）不一致。`
+      + `若刚换过服务器，请更新服务器 <code>.env</code> 的 <code>ZKAI_PUBLIC_BASE_URL</code> 并重启网关；`
+      + `下面片段仍按配置值生成。`;
+  } else if (!cgIsLoopback(here) && (!configured || cgIsUnusableHost(cfgHost))) {
+    // 与 cgPublicUrl 的推导条件逐字对齐：配置缺失或回落回环 + 非回环访问
+    urlWarn.className = "small muted";
+    urlWarn.style.color = "";
+    urlWarn.style.display = "";
+    urlWarn.innerHTML =
+      `未配置公网入口（ZKAI_PUBLIC_BASE_URL 为空），下面的地址按浏览器当前访问地址推导。`
+      + `建议在服务器 <code>.env</code> 显式配置并重启网关，避免与其他入口不一致。`;
+  } else {
+    urlWarn.style.display = "none";
+  }
   $("#cg-pub-token").value = `${cgTokenName()}="${cgTokenValueHint()}"`;
   // 2026-11-08 起未配管理令牌时后端 fail-closed：api_token 不再明文下发
   // （管理面没上锁时它对所有人开放，等于把推理令牌挂门口）。
