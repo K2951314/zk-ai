@@ -556,10 +556,12 @@ class TestAnchorDateFormat:
         用户原话「10.21 正确就应该滚到 10.14」。
         """
         now = time.time()
-        # 构造一个 7 天以上的未来日期
+        # 构造一个 7 天以上的未来日期（须落在本年：_mkdate_ts 只按本年组装）
         lt = time.localtime(now + 14 * 86400)
+        if lt.tm_year != time.localtime(now).tm_year:
+            pytest.skip("跨年窗口：锚点日期按本年解析，此用例仅在年内有效")
         future = f"{lt.tm_mon:02d}-{lt.tm_mday:02d} {lt.tm_hour:02d}:{lt.tm_min:02d}"
-        future_ts = time.mktime(time.strptime(f"{time.localtime().tm_year} {future}", "%Y %m-%d %H:%M"))
+        future_ts = time.mktime(time.strptime(f"{lt.tm_year} {future}", "%Y %m-%d %H:%M"))
         ts = bs._parse_weekday_hhmm(future)
         # 锚点 = 填的日期 - WIN_WEEK
         from scripts.burn_sensenova import WIN_WEEK

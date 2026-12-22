@@ -53,6 +53,7 @@ def test_missing_fields_stay_none_rather_than_guessed() -> None:
         "context_window": None,
         "vision_input": None,
         "reasoning": None,
+        "tools": None,
     }
 
 
@@ -95,3 +96,55 @@ def test_empty_and_none_payloads_are_safe() -> None:
     assert model_facts([]).known is False  # not a dict at all
     empty = ModelFacts()
     assert empty.describe() == []
+
+
+def test_amd_shape_nested_architecture_and_provider_flags_are_read() -> None:
+    """AMD Token Factory 的 /v1/models 把模态放在 architecture、能力放在 providers[0]。"""
+    facts = model_facts({
+        "id": "DeepSeek-V4.1-Flash",
+        "description": "Dynamic sglang-router service managed by Model Ops",
+        "architecture": {
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+        },
+        "providers": [{
+            "providerId": "self-dploy",
+            "vision": True,
+            "tools": True,
+            "reasoning": True,
+        }],
+        "context_length": 1048576,
+        "supported_parameters": ["temperature", "tools", "reasoning_effort"],
+    })
+    assert facts.context_window == 1_048_576
+    assert facts.vision_input is True
+    assert facts.reasoning is True
+    assert facts.tools is True
+    assert facts.output_modalities == ("text",)
+    assert facts.chat_capable is True
+    assert facts.known is True
+
+
+def test_non_chat_output_modalities_are_flagged() -> None:
+    """SenseNova 图片模型 / AMD embedding 与 decision 模型不是对话模型。"""
+    image = model_facts({"id": "sensenova-u1.6-lite", "output_modalities": ["image"]})
+    assert image.chat_capable is False
+    embedding = model_facts({"id": "Qwen3-Embedding-8B", "output": ["embedding"]})
+    assert embedding.chat_capable is False
+    decision = model_facts({"id": "d3", "output": ["decision"]})
+    assert decision.chat_capable is False
+    # 上游没报输出类型时不凭空判死
+    assert model_facts({"id": "unknown"}).chat_capable is True
+
+
+def test_sensenova_vision_and_tools_facts() -> None:
+    facts = model_facts({
+        "id": "deepseek-flash",
+        "context_length": 1048576,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "max_output_length": 393216,
+    })
+    assert facts.vision_input is True
+    assert facts.output_modalities == ("text",)
+    assert facts.chat_capable is True

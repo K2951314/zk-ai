@@ -213,3 +213,90 @@ def test_the_68_flash_family_is_not_confused_with_its_lite_sibling() -> None:
     assert flash.family != lite.family
     assert flash.context_window == 1_048_576
     assert lite.context_window == 262_144
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-22：说明与规格过时 / 别家供应商专属条目泄漏
+# --------------------------------------------------------------------------- #
+def test_sensenova_deepseek_flash_description_tracks_the_1214_version() -> None:
+    """官方模型总览（2026-12-18 构建）写「版本说明：DeepSeek V4.1 Flash 1214版」；
+    预设说明不能再停在 1017。"""
+    preset = preset_for("deepseek-flash", "sensenova")
+    assert "1214" in preset.description
+    assert "1017" not in preset.description
+    assert preset.docs_checked_at == "2026-12-22"
+    assert preset.context_window == 1_048_576
+    assert preset.max_output_tokens_max == 393_216
+
+
+def test_sensenova_69_flash_has_an_official_preset() -> None:
+    """上游目录已出现 sensenova-6.9-flash，不能让它掉进 256K 猜测。"""
+    preset = preset_for("sensenova-6.9-flash", "sensenova")
+    assert preset.family == "sensenova-6.9-flash"
+    assert preset.provider == "sensenova"
+    assert preset.spec_source == "official"
+    assert preset.context_window == 1_048_576
+    assert preset.max_output_tokens == 65_536
+    assert preset.max_output_tokens_max == 393_216
+    assert preset.reasoning_efforts == ("none", "low", "high", "max")
+    assert preset.reasoning_effort_default == "high"
+    assert preset.supports_tools is True
+    assert "6.9" in preset.display_name
+
+
+def test_sensenova_u16_lite_is_marked_as_an_image_model() -> None:
+    """它是图片创作模型（/v1/images/generations），不是对话模型。"""
+    preset = preset_for("sensenova-u1.6-lite", "sensenova")
+    assert preset.provider == "sensenova"
+    assert preset.context_window == 0
+    assert "非对话模型" in preset.description
+    assert "图片" in preset.description
+
+
+def test_sensenova_glm53_gets_its_own_provider_preset() -> None:
+    """商汤目录里的 glm-5.3 不能顶着「NVIDIA 上新 · NIM 口径」的说明。"""
+    preset = preset_for("glm-5.3", "sensenova")
+    assert preset.provider == "sensenova"
+    assert "NVIDIA" not in preset.description
+    assert "商汤" in preset.description
+    assert preset.reasoning_efforts == ("low", "high", "max")
+    assert preset.reasoning_effort_default == "max"
+
+
+def test_amd_models_get_accurate_amd_presets_not_other_providers() -> None:
+    """2026-12-22 实测：AMD 的 DeepSeek-V4.1-Flash 曾显示华为云的
+    「11-30 下线 → 1017 版」说明（match_preset 回落到别家专属条目）。"""
+    amd_ids = [
+        "Clef", "d3", "d3-flash", "DeepSeek-V4.1-Flash", "DeepSeek-V4-Flash",
+        "Gemma-4-31B-IT", "GLM-5.3-Flash", "Hy4-flash", "MiMo-V2.6-Flash",
+        "MiniCPM5-2B", "MiniCPM-V-4.7-1B", "MiniCPM-V-4.7-35B-A3B",
+        "Qwen3-Embedding-8B", "Qwen3.8-27B", "Qwen3.8-Flash-Next", "Qwen4-35B-A3B",
+    ]
+    for model_id in amd_ids:
+        preset = preset_for(model_id, "AMD")
+        assert preset.provider == "AMD", f"{model_id} 没命中 AMD 专属预设"
+        assert "华为" not in preset.description, f"{model_id} 的说明串到华为云了"
+        assert "NVIDIA" not in preset.description, f"{model_id} 的说明串到 NVIDIA 了"
+        assert preset.docs_checked_at == "2026-12-22"
+    ds = preset_for("DeepSeek-V4.1-Flash", "AMD")
+    assert ds.family == "deepseek-v4.1-flash"
+    assert ds.context_window == 1_048_576
+    assert "AMD" in ds.description
+    assert "下线" not in ds.display_name
+
+
+def test_provider_scoped_presets_never_leak_to_other_providers() -> None:
+    """指定了 provider 时，别家的专属条目不能当通用规格用。"""
+    assert match_preset("glm-5.3", "unknown-provider") is None
+    # 通用条目仍在：没有 provider 时按原行为兜底
+    assert match_preset("glm-5.3") is not None
+    # 魔搭的 1017 / 1214 走通用 DeepSeek 条目，不是华为云那条
+    ms1017 = preset_for("deepseek-ai/DeepSeek-V4.1-Flash-1017", "modelscope")
+    assert ms1017.provider is None
+    assert "华为" not in ms1017.description
+    assert "1017" in ms1017.description
+    ms1214 = preset_for("deepseek-ai/DeepSeek-V4.1-Flash-1214", "modelscope")
+    assert ms1214.family == "deepseek-v4.1-flash-1214"
+    assert ms1214.context_window == 1_048_576
+    assert "1214" in ms1214.description
+    assert ms1214.reasoning_efforts == ("none", "low", "high", "max")

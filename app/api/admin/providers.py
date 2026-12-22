@@ -121,13 +121,14 @@ async def verify_provider_models(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": {"message": f"供应商 '{provider_id}' 不存在"}},
         )
-    credential, missing_ref = _probe_credential(container, provider_id)
-    if credential is None and provider.requires_credential:
-        if missing_ref is not None:
+    credentials = _probe_credentials(container, provider_id)
+    if not credentials and provider.requires_credential:
+        all_credentials = container.pool.for_provider(provider_id)
+        if all_credentials:
             # 全军覆没（配了 Key 但 .env 里都是空值）：保持旧行为，拿第一把
             # 照旧探。「值是空的」这件事由目录探测的 note 负责提示，验证这条
             # 路不额外发明一种失败模式。
-            credential = next(iter(container.pool.for_provider(provider_id)), None)
+            credentials = list(all_credentials)
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -138,25 +139,33 @@ async def verify_provider_models(
                     }
                 },
             )
+    if not credentials:
+        credentials = [None]
     adapter = container.router.adapter(provider_id)
     timeout = max(3.0, float(payload.timeout_seconds or 20.0))
 
     results: list[dict[str, Any]] = []
-    for upstream in payload.models[: payload.limit]:
+    for index, upstream in enumerate(payload.models[: payload.limit]):
         results.append(
-            await _verify_one_model(container, adapter, provider, credential, upstream, timeout)
+            await _verify_with_rotation(
+                container, adapter, provider, credentials, upstream, timeout, index
+            )
         )
     ok = sum(1 for r in results if r["ok"])
+    rate_limited = sum(1 for r in results if r.get("verdict") == "rate_limited")
     return {
         "object": "list",
         "provider_id": provider_id,
         "checked": len(results),
         "usable": ok,
+        # 429 是配额/并发状态，不是模型级结论；单列出来，前端不当成「不可用」。
+        "rate_limited": rate_limited,
         "timeout_seconds": timeout,
         "results": results,
         "note": (
             "「目录里有」不等于「你账号能调」。ok=false 的模型加进配置后只会在"
             "请求时才失败，别把它放进别名链，更别设成接口模型。"
+            "「限流中」只说明这个账号此刻配额/并发满了，不代表模型不可用。"
         ),
     }
 
@@ -270,6 +279,114 @@ def _probe_credential(container: Any, provider_id: str) -> tuple[Any, str | None
     if usable is not None:
         return usable, None
     return None, credential.secret_ref
+
+
+def _probe_credentials(container: Any, provider_id: str) -> list[Any]:
+    """验证时按账号轮换用的候选 Key（只留真正有值且启用的）。
+
+    2026-12-22 修复「商汤模型总是显示限流中」：旧实现整个目录都用
+    ``_probe_credential`` 挑出的**同一把** Key 串行探，而商汤真实 RPM 是
+    1 次/分钟/账号——第一个模型成功，后面全 429。这里把池子里所有可用 Key
+    按「状态可用 → 本地限流有额度 → 最近最少使用」排序，验证时逐模型轮换。
+    """
+    credentials = [
+        c for c in container.pool.for_provider(provider_id)
+        if c.secret_source != "missing"  # noqa: S105 - source label
+        and c.enabled
+    ]
+    if not credentials:
+        return []
+    limiter = getattr(container, "rate_limiter", None)
+
+    def sort_key(credential: Any) -> tuple:
+        headroom = 1.0
+        if limiter is not None:
+            try:
+                headroom = float(limiter.remaining(provider_id, credential.id, credential.tags))
+            except Exception:
+                headroom = 1.0
+        usable = True
+        try:
+            usable = bool(credential.is_usable())
+        except Exception:
+            usable = True
+        return (
+            not usable,
+            headroom <= 0,
+            credential.last_used_at or 0.0,
+            -credential.priority,
+            credential.id,
+        )
+
+    return sorted(credentials, key=sort_key)
+
+
+def _probe_admit(container: Any, provider_id: str, credential: Any) -> bool:
+    """验证请求也是真实上游请求：记进本地限流记账，额度用完就别再发。"""
+    limiter = getattr(container, "rate_limiter", None)
+    if limiter is None:
+        return True
+    try:
+        return bool(limiter.admit(provider_id, credential.id, credential.tags))
+    except Exception:
+        return True
+
+
+async def _verify_with_rotation(
+    container: Any,
+    adapter: Any,
+    provider: Any,
+    credentials: list[Any],
+    upstream: str,
+    probe_seconds: float,
+    offset: int,
+) -> dict[str, Any]:
+    """按账号轮换 Key 实测一个模型：429 是配额状态，换下一把 Key 再试。"""
+    count = len(credentials)
+    if count == 0:
+        return await _verify_one_model(
+            container, adapter, provider, None, upstream, probe_seconds
+        )
+    last: dict[str, Any] | None = None
+    tried = 0
+    skipped = 0
+    for step in range(count):
+        credential = credentials[(offset + step) % count]
+        if credential is None:
+            return await _verify_one_model(
+                container, adapter, provider, None, upstream, probe_seconds
+            )
+        if not _probe_admit(container, provider.id, credential):
+            skipped += 1
+            continue
+        tried += 1
+        credential.last_used_at = time.time()
+        result = await _verify_one_model(
+            container, adapter, provider, credential, upstream, probe_seconds
+        )
+        if result.get("verdict") != "rate_limited":
+            return result
+        last = result
+    if last is None:
+        return {
+            "upstream_model": upstream,
+            "ok": False,
+            "verdict": "rate_limited",
+            "latency_ms": 0,
+            "message": (
+                f"本分钟额度已用完（{count} 把 Key 都在本地限流窗口内，未发送请求）"
+                "——这是配额状态，不是模型不可用，等窗口刷新再试。"
+            ),
+        }
+    detail = (
+        f"已轮换 {tried} 把 Key 仍被限流"
+        + (f"，另有 {skipped} 把在本地限流窗口内未发送" if skipped else "")
+    )
+    base_message = str(last.get("message") or "")
+    last["message"] = (
+        f"{base_message}（{detail}——这是配额/并发状态，不是模型不可用，稍后重试）"
+    )[:400]
+    return last
 
 
 #: 探测请求给多少输出预算。
@@ -467,7 +584,7 @@ async def provider_models(
         for deployment in model.deployments
     }
     from app.models.discovery import model_facts
-    from app.models.presets import highest_effort, preset_for
+    from app.models.presets import guess_from_name, highest_effort, match_preset
     from app.models.pricing import lookup, reference_prices
 
     # 上游的模型列表只说 id：描述、上下文窗口这些事实要去模型社区的资料页取。
@@ -493,8 +610,10 @@ async def provider_models(
 
     data = []
     for upstream in sorted(catalogue):
-        # 供应商专属预设优先：同一模型（如 kimi-k3）在商汤/月之暗面的档位表不一样
-        preset = preset_for(upstream, provider_id)
+        # 供应商专属预设优先：同一模型（如 kimi-k3）在商汤/月之暗面的档位表不一样。
+        # matched=None 表示没有收录（不再借用别家供应商的专属条目），按名字保守猜。
+        matched = match_preset(upstream, provider_id)
+        preset = matched or guess_from_name(upstream)
         # Measured facts outrank the hand-written preset for the fields the
         # provider actually reported; anything it stayed silent about keeps the
         # preset value, and ``fallback`` records where each number came from so
@@ -506,6 +625,8 @@ async def provider_models(
             capabilities["vision"] = 10.0 if facts.vision_input else 0.0
         if facts.reasoning is not None:
             capabilities["reasoning"] = max(capabilities.get("reasoning", 0.0), 8.0)
+        if facts.tools is True:
+            capabilities["tool_use"] = max(capabilities.get("tool_use", 0.0), 8.0)
         # 取数优先级：供应商实测 > 社区官方资料 > 预置表猜测。
         if info.get("vision") and capabilities.get("vision", 0.0) <= 0.0:
             capabilities["vision"] = 8.0
@@ -513,6 +634,29 @@ async def provider_models(
             capabilities["reasoning"] = max(capabilities.get("reasoning", 0.0), 8.0)
         if info.get("tool_use"):
             capabilities["tool_use"] = max(capabilities.get("tool_use", 0.0), 7.5)
+        # 说明文案：策展预设 > 社区官方 Description > 社区兜底拼装。
+        # 社区页缺 Description 时会拼「任务标签｜社区下载 N 次」，那不能盖掉
+        # 预设里写清楚的版本/能力说明（DeepSeek 1214 曾被它盖成下载次数）。
+        curated_desc = preset.description if matched is not None else ""
+        community_desc = str(info.get("description") or "")
+        if info.get("description_source") == "official" and community_desc:
+            description = community_desc
+        elif curated_desc:
+            description = curated_desc
+        elif not facts.chat_capable:
+            description = (
+                f"非对话模型（输出类型：{' / '.join(facts.output_modalities)}），"
+                "不能加入对话链路"
+            )
+        else:
+            description = community_desc or preset.description
+        raw_name = str(catalogue[upstream].get("name") or "").strip()
+        if matched is not None:
+            display_name = preset.display_name
+        elif raw_name and raw_name.lower() != upstream.lower():
+            display_name = raw_name
+        else:
+            display_name = info.get("display_name") or preset.display_name
         quoted = lookup(prices, upstream) or {}
         input_price = preset.input_price or float(quoted.get("input_cost_per_mtok") or 0.0)
         output_price = preset.output_price or float(quoted.get("output_cost_per_mtok") or 0.0)
@@ -548,24 +692,31 @@ async def provider_models(
             "manual": upstream in manual_set,
             # True = 本项目真发过请求验证可用（落盘快照），比目录更可信。
             "probed": upstream in probed_ids,
+            # 上游明确报了非 text/chat 输出（image / embedding / decision）→ 非对话模型，
+            # 前端标出来并禁用「＋ 添加」；上游没报输出类型时保持 True（不凭空判死）。
+            "chat_capable": facts.chat_capable,
+            "output_modalities": list(facts.output_modalities),
             "suggested_model_id": _suggest_model_id(upstream),
             "already_added": preset.family in known_models
             or upstream in known_upstream,
             "preset": {
                 "family": preset.family,
-                "display_name": info.get("display_name") or preset.display_name,
+                "display_name": display_name,
                 "context_window": context_window,
                 "capabilities": capabilities,
                 "input_price": input_price,
                 "output_price": output_price,
                 "price_source": price_source,
-                "description": info.get("description") or preset.description,
+                "description": description,
                 "reasoning_efforts": list(preset.reasoning_efforts),
                 "reasoning_effort_default": preset.reasoning_effort_default,
                 "max_output_tokens": preset.max_output_tokens,
                 "max_output_tokens_max": preset.max_output_tokens_max,
                 "spec_source": preset.spec_source,
+                "docs_checked_at": preset.docs_checked_at,
             },
+            # 预设说明/规格最后核对官方文档的日期（空 = 没有有据可查的核对）。
+            "docs_checked_at": preset.docs_checked_at,
             "official": info,
             "discovered": facts.as_dict(),
             "discovered_known": facts.known,

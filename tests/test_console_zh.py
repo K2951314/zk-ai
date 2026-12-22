@@ -911,6 +911,24 @@ def test_marketplace_warns_when_a_new_models_specs_are_guessed() -> None:
     assert "规格未核实（按名字猜的）" in js
 
 
+def test_marketplace_rate_limited_is_not_treated_as_a_dead_model() -> None:
+    """429 是账号配额/并发状态，不是模型级结论：不能打 ⛔，也不能禁止添加。
+
+    2026-12-22 实测：商汤 RPM=1/分钟/账号，旧验证用同一把 Key 串行探整个目录，
+    第一个成功后面全 429，市场整列显示「限流中」。
+    """
+    js = _script(_html("index.html"))
+    assert 'const transient = v && v.verdict === "rate_limited";' in js
+    assert "const blocked = v && !v.ok && !transient;" in js
+    assert "非对话模型" in js, "上游报非 text 输出时要标出来并禁用添加"
+
+
+def test_marketplace_shows_when_the_description_was_checked() -> None:
+    """预设是静态快照，市场行要显示「核对于 YYYY-MM-DD」让运营者看见新鲜度。"""
+    js = _script(_html("index.html"))
+    assert "核对于 ${esc(x.docs_checked_at)}" in js
+
+
 def test_marketplace_verdict_labels_cover_the_backend_vocabulary() -> None:
     """后端可能返回的每种 verdict，前端都得有中文标签。
 

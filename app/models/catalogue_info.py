@@ -80,6 +80,10 @@ def _describe(data: dict, mid: str) -> dict:
     tasks = [task for task in tasks if task]
     text = data.get("ReadMeContent") or ""
     desc = str(data.get("Description") or "").strip()
+    #: 「任务标签｜下载次数」只是社区页缺 Description 时的兜底拼装，不是模型介绍。
+    #: 市场行要据此决定是否让策展预设的说明优先——否则 DeepSeek 1214 的
+    #: 说明会变成「视觉多模态理解｜社区下载 31017 次」，把预设里写好的版本说明盖掉。
+    description_source = "official" if desc else "fallback"
     if not desc:
         bits = []
         if tasks:
@@ -92,6 +96,7 @@ def _describe(data: dict, mid: str) -> dict:
     return {
         "display_name": str(data.get("Name") or mid.split("/")[-1]).strip(),
         "description": desc,
+        "description_source": description_source,
         "context_window": _context_window(text),
         "vision": True if any(word in lowered for word in _VISION) else None,
         "reasoning": True if any(word in lowered for word in _REASON) else None,

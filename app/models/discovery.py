@@ -52,6 +52,11 @@ _EFFORT_KEYS = ("reasoning_effort_support_list", "supported_reasoning_efforts",
 _PROTOCOL_KEYS = ("supported_protocols", "protocols")
 #: "Which request parameters the model accepts" - the tunable-knob contract.
 _PARAMETER_KEYS = ("supported_parameters", "supported_params", "parameters")
+#: "What the model emits" - text / image / embedding / decision ...
+#: SenseNova 用 output_modalities，AMD 用 output；没有 text/chat 的是非对话模型。
+_OUTPUT_KEYS = ("output_modalities", "output", "outputs")
+#: "Can it call tools".
+_TOOL_KEYS = ("supports_tools", "tools")
 
 #: Gateway capability dimension that a vision fact decides.
 _VISION_DIMENSION = "vision"
@@ -67,12 +72,30 @@ class ModelFacts:
     reasoning_effort: tuple[str, ...] = field(default_factory=tuple)
     protocols: tuple[str, ...] = field(default_factory=tuple)
     supported_parameters: tuple[str, ...] = field(default_factory=tuple)
+    output_modalities: tuple[str, ...] = field(default_factory=tuple)
+    tools: bool | None = None
+
+    @property
+    def chat_capable(self) -> bool:
+        """False when the model says it only emits non-chat output.
+
+        SenseNova ``sensenova-u1.6-lite`` 输出 image、AMD ``Qwen3-Embedding-8B``
+        输出 embedding、``Clef/d3`` 输出 decision——把它们当聊天模型加进链路，
+        第一次请求就会失败。上游没报输出类型时保持 True（不凭空判死）。
+        """
+        if not self.output_modalities:
+            return True
+        return any(
+            str(item).strip().lower() in {"text", "chat"}
+            for item in self.output_modalities
+        )
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "context_window": self.context_window,
             "vision_input": self.vision_input,
             "reasoning": self.reasoning,
+            "tools": self.tools,
         }
         if self.reasoning_effort:
             out["reasoning_effort"] = list(self.reasoning_effort)
@@ -80,6 +103,8 @@ class ModelFacts:
             out["protocols"] = list(self.protocols)
         if self.supported_parameters:
             out["supported_parameters"] = list(self.supported_parameters)
+        if self.output_modalities:
+            out["output_modalities"] = list(self.output_modalities)
         return out
 
     @property
@@ -89,8 +114,10 @@ class ModelFacts:
             self.context_window is not None
             or self.vision_input is not None
             or self.reasoning is not None
+            or self.tools is not None
             or self.reasoning_effort
             or self.supported_parameters
+            or self.output_modalities
         )
 
     def describe(self) -> list[dict[str, str]]:
@@ -137,6 +164,18 @@ class ModelFacts:
                 "value": "、".join(self.supported_parameters),
                 "meaning": "只有这些请求参数该模型真正接受；表单只显示这些，其余一律默认",
             })
+        if self.tools is not None:
+            rows.append({
+                "label": "工具调用",
+                "value": "支持" if self.tools else "不支持",
+                "meaning": "能不能在请求里带 tools 让它调用外部函数",
+            })
+        if self.output_modalities:
+            rows.append({
+                "label": "输出类型",
+                "value": " / ".join(self.output_modalities),
+                "meaning": "模型能产出什么；不含 text 的是非对话模型，不能加进对话链路",
+            })
         return rows
 
 
@@ -173,17 +212,57 @@ def _first_strs(payload: dict[str, Any], keys: tuple[str, ...]) -> tuple[str, ..
     return ()
 
 
+def _nested_dict(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    value = payload.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _provider_flags(payload: dict[str, Any]) -> dict[str, Any]:
+    """AMD 把 vision / reasoning / tools 放在 providers[0] 里。"""
+    providers = payload.get("providers")
+    if isinstance(providers, list) and providers and isinstance(providers[0], dict):
+        return providers[0]
+    return {}
+
+
 def model_facts(payload: dict[str, Any] | None) -> ModelFacts:
     """Extract :class:`ModelFacts` from one entry of a provider's ``/models``."""
     if not isinstance(payload, dict):
         return ModelFacts()
+    architecture = _nested_dict(payload, "architecture")
+    flags = _provider_flags(payload)
+    input_modalities = _first_strs(payload, ("input_modalities",)) or _first_strs(
+        architecture, ("input_modalities",)
+    )
+    output_modalities = _first_strs(payload, _OUTPUT_KEYS) or _first_strs(
+        architecture, ("output_modalities", "output")
+    )
+    supported_parameters = _first_strs(payload, _PARAMETER_KEYS)
+    vision_input = _first_bool(payload, _VISION_KEYS)
+    if vision_input is None and input_modalities:
+        vision_input = any(
+            str(item).lower() in {"image", "vision", "image_url"}
+            for item in input_modalities
+        )
+    if vision_input is None and isinstance(flags.get("vision"), bool):
+        vision_input = flags["vision"]
+    reasoning = _first_bool(payload, _REASON_KEYS)
+    if reasoning is None and isinstance(flags.get("reasoning"), bool):
+        reasoning = flags["reasoning"]
+    tools = _first_bool(payload, _TOOL_KEYS)
+    if tools is None and isinstance(flags.get("tools"), bool):
+        tools = flags["tools"]
+    if tools is None and "tools" in supported_parameters:
+        tools = True
     facts = ModelFacts(
         context_window=_first_int(payload, _CONTEXT_KEYS),
-        vision_input=_first_bool(payload, _VISION_KEYS),
-        reasoning=_first_bool(payload, _REASON_KEYS),
+        vision_input=vision_input,
+        reasoning=reasoning,
         reasoning_effort=_first_strs(payload, _EFFORT_KEYS),
         protocols=_first_strs(payload, _PROTOCOL_KEYS),
-        supported_parameters=_first_strs(payload, _PARAMETER_KEYS),
+        supported_parameters=supported_parameters,
+        output_modalities=output_modalities,
+        tools=tools,
     )
     return facts
 

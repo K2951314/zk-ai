@@ -55,6 +55,10 @@ class ModelPreset:
     supports_structured_output: bool | None = None
     #: 官方文档的参数推荐与使用限制（原文口径，表单只读展示）。
     spec_notes: tuple[str, ...] = ()
+    #: 说明与规格最后一次对照官方文档核对的日期（ISO，如 ``2026-12-22``）。
+    #: 预设是静态快照，市场会显示「核对于 YYYY-MM-DD」，让运营者看见它有多新；
+    #: 留空 = 还没做过有据可查的核对（表单不冒充已核对）。
+    docs_checked_at: str = ""
 
     def official_facts(self) -> list[dict[str, str]]:
         """官方规格只读行（表单展示用）。
@@ -112,6 +116,96 @@ class ModelPreset:
 
 #: Hand-tuned presets for the families we know and use.
 #: 规格出处标注在每条注释里；**没核实的不写具体数字**。
+def _deepseek_v41_preset(
+    family: str,
+    display_name: str,
+    description: str,
+    *,
+    providers: tuple[str, ...],
+    notes: tuple[str, ...] = (),
+    price: tuple[float, float] = (0.28, 1.13),
+) -> ModelPreset:
+    """DeepSeek V4.1 Flash 通用预设（1214 版官方口径，2026-12-22 核对）。
+
+    不绑定供应商：魔搭 / AMD / 华为云等用同一套模型级规格；各家的渠道差异
+    （价格、id 前缀）由各自的供应商专属条目或说明补充。
+    """
+    return ModelPreset(
+        family=family,
+        display_name=display_name,
+        context_window=1_048_576,
+        capabilities={
+            "coding": 9.0, "reasoning": 9.0, "tool_use": 9.0, "vision": 9.0,
+            "long_context": 10.0, "structured_output": 9.0, "speed": 9.0, "cost": 10.0,
+        },
+        input_price=price[0],
+        output_price=price[1],
+        description=description,
+        providers=providers,
+        max_output_tokens=131_072,
+        max_output_tokens_max=393_216,
+        spec_source="official",
+        reasoning_efforts=("none", "low", "high", "max"),
+        reasoning_effort_default="high",
+        reasoning_effort_aliases={
+            "minimal": "low", "medium": "high", "xhigh": "high", "ultra": "max",
+        },
+        supports_tools=True,
+        supports_structured_output=True,
+        spec_notes=(
+            "上下文 1M；max_tokens 默认 131072，范围 [1, 393216]；思考 token 与正文共享配额",
+            "reasoning_effort 原生 none/low/high/max（默认 high）；"
+            "minimal→low、medium/xhigh→high、ultra→max",
+            "支持文本、图片与视频输入（视频目前仅 Chat Completions 接口）；"
+            "带 tools 需回传历史 reasoning_content",
+            *notes,
+        ),
+        docs_checked_at="2026-12-22",
+    )
+
+
+def _amd_preset(
+    family: str,
+    display_name: str,
+    context_window: int,
+    description: str,
+    *,
+    capabilities: dict[str, float],
+    tools: bool = True,
+    reasoning: bool = True,
+    reasoning_efforts: tuple[str, ...] = (),
+    reasoning_effort_default: str = "",
+    reasoning_effort_aliases: dict[str, str] | None = None,
+    spec_notes: tuple[str, ...] = (),
+) -> ModelPreset:
+    """AMD Token Factory 条目（事实来自 2026-12-22 拉取的 /v1/models）。
+
+    AMD 目录自带 context_length / input_modalities / supported_parameters，
+    但 description 是运维样板话（"Dynamic sglang-router service managed by
+    Model Ops"），不能直接展示给运营者——所以说明文案按模型本身写在这里。
+    """
+    return ModelPreset(
+        family=family,
+        display_name=display_name,
+        context_window=context_window,
+        capabilities=capabilities,
+        description=description,
+        providers=("AMD",),
+        provider="AMD",
+        spec_source="official",
+        reasoning_efforts=reasoning_efforts,
+        reasoning_effort_default=reasoning_effort_default,
+        reasoning_effort_aliases=dict(reasoning_effort_aliases or {}),
+        supports_tools=tools,
+        supports_structured_output=tools,
+        spec_notes=(
+            "AMD Token Factory：OpenAI 兼容接口，每日免费额度（pts，北京时间 00:00 重置）",
+            *spec_notes,
+        ),
+        docs_checked_at="2026-12-22",
+    )
+
+
 _PRESETS: tuple[ModelPreset, ...] = (
     # --- 商汤 SenseNova（platform.sensenova.cn/docs，2026-10-23 核对）---------- #
     ModelPreset(
@@ -128,7 +222,7 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "long_context": 10.0, "structured_output": 8.0, "speed": 8.0, "cost": 10.0,
         },
         input_price=0.0, output_price=0.0,
-        description="商汤新一代多模态智能体模型：长程任务执行 + 长期记忆，复杂交付档",
+        description="商汤 6.8 Flash（6.9 的前代）：多模态智能体，长程任务执行 + 长期记忆",
         providers=("sensenova",),
         provider="sensenova",
         max_output_tokens=65_536,
@@ -150,6 +244,45 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "思考 token 与正文共享 max_tokens——预算给小了会只有思考没有正文"
             "（finish_reason=length、content 为空）",
         ),
+        docs_checked_at="2026-12-22",
+    ),
+    ModelPreset(
+        family="sensenova-6.9-flash",
+        display_name="商汤 6.9 Flash",
+        # platform.sensenova.cn/docs（2026-12-18 构建，2026-12-22 核对）：
+        # 「支持 1M 上下文窗口」；max_tokens 默认 65536，范围 [1, 393216]。
+        # 上游 /v1/models：context_length=1048576, max_output_length=393216。
+        context_window=1_048_576,
+        capabilities={
+            "coding": 8.5, "reasoning": 8.5, "tool_use": 8.5, "vision": 9.5,
+            "long_context": 10.0, "structured_output": 8.5, "speed": 8.5, "cost": 9.0,
+        },
+        # 2026-12-14 发布口径：API 定价每百万 tokens 输入 ¥1 / 输出 ¥4 / 缓存命中 ¥0.1
+        input_price=0.14, output_price=0.56,
+        description="商汤新一代多模态智能体：3D / 动态影像创作与复杂任务执行，Token 效率更高",
+        providers=("sensenova",),
+        provider="sensenova",
+        max_output_tokens=65_536,
+        max_output_tokens_max=393_216,
+        spec_source="official",
+        # 官方文档：reasoning_effort 支持 none（关思考）/ low / high / max，默认 high；
+        # minimal 映射 low，medium / xhigh 映射 high。
+        reasoning_efforts=("none", "low", "high", "max"),
+        reasoning_effort_default="high",
+        reasoning_effort_aliases={
+            "minimal": "low", "medium": "high", "xhigh": "high",
+        },
+        supports_tools=True,
+        supports_structured_output=True,
+        spec_notes=(
+            "上下文 1M、max_tokens 默认 65536 上限 393216（官方文档；上游目录同为 1M / 393216）",
+            "思考默认开启，可 reasoning_effort=none 或 thinking.type=disabled 关闭；"
+            "档位 low / high / max",
+            "思考 token 与正文共享 max_tokens；普通任务建议 1024~4096，思考模式建议 ≥ 4096",
+            "结构化输出仅 json_object（官方文档未列 json_schema）；"
+            "API 定价 输入 ¥1 / 输出 ¥4 / 缓存命中 ¥0.1 每百万 tokens",
+        ),
+        docs_checked_at="2026-12-22",
     ),
     ModelPreset(
         family="sensenova-6.8-flash-lite",
@@ -161,7 +294,7 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "long_context": 7.0, "structured_output": 7.5, "speed": 9.5, "cost": 10.0,
         },
         input_price=0.20, output_price=0.60,
-        description="商汤公测免费，多模态，速度快",
+        description="轻量高效的多模态智能体：数据分析与复杂信息呈现，速度快",
         providers=("sensenova",),
         max_output_tokens=65_535,
         max_output_tokens_max=65_536,
@@ -174,6 +307,29 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "max_tokens 范围 [1, 65536]，默认 65535",
             "思考模式默认开启；reasoning_effort=none 或 thinking=disabled 可关",
         ),
+        docs_checked_at="2026-12-22",
+    ),
+    ModelPreset(
+        family="sensenova-u1.6-lite",
+        display_name="商汤 U1.6 Lite",
+        # 图片创作模型（官方文档：独立图像生成接口 /v1/images/generations，
+        # **不是** Chat Completions）。没有对话上下文窗口，市场会标「非对话模型」。
+        context_window=0,
+        capabilities={
+            "coding": 0.0, "reasoning": 0.0, "tool_use": 0.0, "vision": 0.0,
+            "long_context": 0.0, "structured_output": 0.0, "speed": 0.0, "cost": 0.0,
+        },
+        description="商汤图片创作模型（图像生成接口，非对话模型，不能加入对话链路）",
+        providers=("sensenova",),
+        provider="sensenova",
+        spec_source="official",
+        supports_tools=False,
+        supports_structured_output=False,
+        spec_notes=(
+            "图片生成 / 编辑模型，走 /v1/images/generations 或 /v1/images/edits，不是 Chat Completions",
+            "支持 2K / 4K 分辨率（最大 4096×4096，宽高为 32 的倍数）",
+        ),
+        docs_checked_at="2026-12-22",
     ),
     ModelPreset(
         family="sensenova-6.7-flash-lite",
@@ -199,7 +355,7 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "long_context": 10.0, "structured_output": 9.0, "speed": 9.0, "cost": 10.0,
         },
         input_price=0.27, output_price=1.10,
-        description="V4.1 Flash（1017 版）：日常主力，公告 id 为 deepseek-flash",
+        description="DeepSeek V4.1 Flash（1214 版）：日常主力，公告 id 为 deepseek-flash",
         providers=("sensenova",),
         max_output_tokens=131_072,
         max_output_tokens_max=393_216,
@@ -213,10 +369,13 @@ _PRESETS: tuple[ModelPreset, ...] = (
         supports_tools=True,
         supports_structured_output=True,
         spec_notes=(
+            "当前版本：DeepSeek V4.1 Flash 1214（官方模型总览 2026-12-18 更新）",
             "max_tokens 范围 [1, 393216]，默认 131072；思维链超限会截断思考",
+            "支持文本、图片与视频输入（视频目前仅 Chat Completions 接口）",
             "Chat 接口 reasoning_effort=\"none\" 可关思考；Messages 接口 output_config.effort=none 关不掉",
-            "thinking 不支持 adaptive",
+            "thinking 不支持 adaptive；带 tools 时需回传历史 reasoning_content",
         ),
+        docs_checked_at="2026-12-22",
     ),
     ModelPreset(
         family="deepseek-v4-flash",
@@ -501,6 +660,37 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "1,048,576 上下文，DSA 稀疏注意力；支持 function/tool calling",
             "chat template 的 clear_thinking 默认 false",
         ),
+    ),
+    # 商汤渠道也上了 GLM-5.3：词表/限制与 NVIDIA 口径不同（官方文档
+    # platform.sensenova.cn/docs，2026-12-18 构建、2026-12-22 核对）。
+    ModelPreset(
+        family="glm-5.3",
+        display_name="GLM-5.3",
+        context_window=1_048_576,
+        capabilities={
+            "coding": 9.5, "reasoning": 9.0, "tool_use": 8.5, "vision": 0.0,
+            "long_context": 10.0, "structured_output": 8.5, "speed": 6.5, "cost": 9.5,
+        },
+        input_price=1.00, output_price=4.00,
+        description="智谱新一代旗舰（长程 Coding / Agent）· 商汤口径，思考不可关",
+        providers=("sensenova",),
+        provider="sensenova",
+        max_output_tokens=65_536,
+        max_output_tokens_max=131_072,
+        spec_source="official",
+        # 官方文档：思考始终开启（thinking.type 只接受 enabled，传 disabled 会失败）；
+        # reasoning_effort 只接受 low / high / max，默认 max。
+        reasoning_efforts=("low", "high", "max"),
+        reasoning_effort_default="max",
+        supports_tools=True,
+        supports_structured_output=True,
+        spec_notes=(
+            "上下文 1M；max_tokens 默认 65536，范围 [1, 131072]",
+            "思考始终开启（thinking.type 只接受 enabled，传 disabled 会失败）；"
+            "reasoning_effort 只有 low/high/max，默认 max",
+            "tools 最多 128 个；response_format 仅 json_object",
+        ),
+        docs_checked_at="2026-12-22",
     ),
     ModelPreset(
         family="glm-5.3-flash",
@@ -807,6 +997,171 @@ _PRESETS: tuple[ModelPreset, ...] = (
             "默认限流 TPM 100 万 / RPM 100；⚠ 2026-11-30 下线，官方建议换 DeepSeek-V4.1-Flash-1017",
         ),
     ),
+    # --- DeepSeek V4.1 Flash：通用口径（2026-12-22 对照官方文档）------------- #
+    # DeepSeek 于 2026-12-14 把 V4.1 Flash 迭代到 1214 版。商汤公告 id 仍是
+    # deepseek-flash（见上方商汤条目），华为/魔搭/AMD 则用带版本日期或裸名的 id；
+    # 这里补上不绑定供应商的条目，避免别家只能借用 HW 那条「11-30 下线」的文案。
+    _deepseek_v41_preset(
+        "deepseek-v4.1-flash",
+        "DeepSeek V4.1 Flash",
+        "DeepSeek V4.1 Flash（1214 版）：多模态通用主力，1M 上下文",
+        providers=("modelscope", "AMD", "HW"),
+    ),
+    _deepseek_v41_preset(
+        "deepseek-v4.1-flash-1214",
+        "DeepSeek V4.1 Flash 1214",
+        "DeepSeek V4.1 Flash 1214 版：多模态（文本/图片/视频）、1M 上下文",
+        providers=("modelscope",),
+        notes=("2026-12-14 发布的 1214 版；魔搭 id 为 deepseek-ai/DeepSeek-V4.1-Flash-1214",),
+    ),
+    _deepseek_v41_preset(
+        "deepseek-v4.1-flash-1017",
+        "DeepSeek V4.1 Flash 1017（上一代）",
+        "DeepSeek V4.1 Flash 1017 版（上一代，2026-12-14 起由 1214 接替）",
+        providers=("modelscope", "HW"),
+        notes=("1017 版为上一代，2026-12-14 起 DeepSeek 已更新到 1214 版",),
+    ),
+    # --- AMD Token Factory（developer.amd.com.cn/radeon/api/v1，2026-12-22 核对）#
+    # 目录事实（context_length / 模态 / 工具 / 思考）全部来自当天 /v1/models；
+    # 计费单位是 pts（不是美元），所以不写进 input_price（表单牌价只认 $/Mtok），
+    # 放在 spec_notes 里避免把 pts 当美元展示。
+    _amd_preset(
+        "clef", "Clef", 0,
+        "AMD Model Ops 动态辅助路由服务（decision 输出，非对话模型）",
+        capabilities={"coding": 0.0, "reasoning": 0.0, "tool_use": 0.0, "vision": 0.0,
+                      "long_context": 0.0, "structured_output": 0.0, "speed": 0.0, "cost": 0.0},
+        tools=False, reasoning=False,
+        spec_notes=("非对话模型：输出类型 decision，不能加入对话/别名链路",
+                    "目录未提供上下文长度；计费输入 0.035 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "d3", "d3", 0,
+        "AMD Model Ops 动态辅助路由服务（decision 输出，非对话模型）",
+        capabilities={"coding": 0.0, "reasoning": 0.0, "tool_use": 0.0, "vision": 0.0,
+                      "long_context": 0.0, "structured_output": 0.0, "speed": 0.0, "cost": 0.0},
+        tools=False, reasoning=False,
+        spec_notes=("非对话模型：输出类型 decision，不能加入对话/别名链路",
+                    "目录未提供上下文长度；计费输入 0.035 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "d3-flash", "d3-flash", 0,
+        "AMD Model Ops 动态辅助路由服务（decision 输出，非对话模型）",
+        capabilities={"coding": 0.0, "reasoning": 0.0, "tool_use": 0.0, "vision": 0.0,
+                      "long_context": 0.0, "structured_output": 0.0, "speed": 0.0, "cost": 0.0},
+        tools=False, reasoning=False,
+        spec_notes=("非对话模型：输出类型 decision，不能加入对话/别名链路",
+                    "目录未提供上下文长度；计费输入 0.035 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", 1_048_576,
+        "DeepSeek V4.1 Flash · AMD Token Factory（1M 上下文，多模态，支持工具与思考）",
+        capabilities={"coding": 9.0, "reasoning": 9.0, "tool_use": 9.0, "vision": 9.0,
+                      "long_context": 10.0, "structured_output": 9.0, "speed": 9.0, "cost": 10.0},
+        reasoning_efforts=("none", "low", "high", "max"),
+        reasoning_effort_default="high",
+        reasoning_effort_aliases={"minimal": "low", "medium": "high", "xhigh": "high", "ultra": "max"},
+        spec_notes=("上下文 1M、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.28 / 输出 0.56 pts 每百万 tokens（免费额度每日刷新）"),
+    ),
+    _amd_preset(
+        "deepseek-v4-flash", "DeepSeek V4 Flash", 1_048_576,
+        "DeepSeek V4 Flash（上一代）· AMD Token Factory（1M 上下文，纯文本，支持工具与思考）",
+        capabilities={"coding": 8.5, "reasoning": 8.5, "tool_use": 9.0, "vision": 0.0,
+                      "long_context": 10.0, "structured_output": 9.0, "speed": 9.0, "cost": 10.0},
+        reasoning_efforts=("high", "max"),
+        reasoning_effort_default="high",
+        spec_notes=("上下文 1M、纯文本、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.14 / 输出 0.28 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "gemma-4-31b-it", "Gemma 4 31B", 262_144,
+        "Gemma 4 31B 指令微调版 · AMD Token Factory（256K 上下文，多模态）",
+        capabilities={"coding": 7.5, "reasoning": 7.5, "tool_use": 7.5, "vision": 8.5,
+                      "long_context": 8.0, "structured_output": 8.0, "speed": 8.0, "cost": 9.5},
+        spec_notes=("上下文 256K、图片输入、工具调用（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "glm-5.3-flash", "GLM-5.3 Flash", 262_144,
+        "GLM-5.3 速度杯 · AMD Token Factory（256K 上下文，多模态，支持工具与思考）",
+        capabilities={"coding": 8.5, "reasoning": 8.5, "tool_use": 8.5, "vision": 8.0,
+                      "long_context": 8.0, "structured_output": 8.5, "speed": 9.0, "cost": 10.0},
+        spec_notes=("上下文 256K、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.14 / 输出 0.28 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "hy4-flash", "Hy4 Flash", 1_048_320,
+        "混元 Hy4 Flash 轻量档 · AMD Token Factory（约 1M 上下文，多模态）",
+        capabilities={"coding": 8.0, "reasoning": 8.0, "tool_use": 8.0, "vision": 8.0,
+                      "long_context": 10.0, "structured_output": 8.0, "speed": 9.0, "cost": 9.5},
+        spec_notes=("上下文 1,048,320、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.14 / 输出 0.28 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "mimo-v2.6-flash", "MiMo V2.6 Flash", 1_048_576,
+        "小米 MiMo V2.6 Flash · AMD Token Factory（1M 上下文，多模态）",
+        capabilities={"coding": 8.0, "reasoning": 8.0, "tool_use": 8.0, "vision": 8.0,
+                      "long_context": 10.0, "structured_output": 8.0, "speed": 9.0, "cost": 9.5},
+        spec_notes=("上下文 1M、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.14 / 输出 0.28 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "minicpm5-2b", "MiniCPM5 2B", 131_072,
+        "面壁 MiniCPM5 2B 小参数模型 · AMD Token Factory（128K 上下文，纯文本）",
+        capabilities={"coding": 6.0, "reasoning": 6.0, "tool_use": 6.5, "vision": 0.0,
+                      "long_context": 6.0, "structured_output": 6.5, "speed": 9.5, "cost": 10.0},
+        spec_notes=("上下文 128K、纯文本、工具调用（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "minicpm-v-4.7-1b", "MiniCPM-V 4.7 1B", 200_000,
+        "面壁 MiniCPM-V 4.7 1B 端侧多模态 · AMD Token Factory（200K 上下文）",
+        capabilities={"coding": 5.5, "reasoning": 5.5, "tool_use": 5.5, "vision": 8.0,
+                      "long_context": 6.0, "structured_output": 6.0, "speed": 9.5, "cost": 10.0},
+        spec_notes=("上下文 200K、图片输入、工具调用（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "minicpm-v-4.7-35b-a3b", "MiniCPM-V 4.7 35B-A3B", 262_144,
+        "面壁 MiniCPM-V 4.7 35B-A3B 多模态 · AMD Token Factory（256K 上下文）",
+        capabilities={"coding": 7.5, "reasoning": 7.5, "tool_use": 7.5, "vision": 8.5,
+                      "long_context": 8.0, "structured_output": 7.5, "speed": 8.5, "cost": 9.5},
+        spec_notes=("上下文 256K、图片输入、工具调用（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "qwen3-embedding-8b", "Qwen3 Embedding 8B", 32_768,
+        "Qwen3 Embedding 8B 向量模型（embedding 输出，非对话模型）",
+        capabilities={"coding": 0.0, "reasoning": 0.0, "tool_use": 0.0, "vision": 0.0,
+                      "long_context": 0.0, "structured_output": 0.0, "speed": 0.0, "cost": 0.0},
+        tools=False, reasoning=False,
+        spec_notes=("非对话模型：输出类型 embedding，不能加入对话/别名链路",
+                    "官方上下文 32K；AMD 目录 context_length 报 0"),
+    ),
+    _amd_preset(
+        "qwen3.8-27b", "Qwen3.8 27B", 262_144,
+        "通义 Qwen3.8 27B 开源模型 · AMD Token Factory（256K 上下文，多模态）",
+        capabilities={"coding": 8.5, "reasoning": 8.5, "tool_use": 8.5, "vision": 8.0,
+                      "long_context": 8.0, "structured_output": 8.5, "speed": 7.5, "cost": 9.5},
+        spec_notes=("上下文 256K、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "qwen3.8-flash-next", "Qwen3.8 Flash Next", 262_144,
+        "通义 Qwen3.8 Flash Next 轻量档 · AMD Token Factory（256K 上下文，纯文本）",
+        capabilities={"coding": 8.0, "reasoning": 8.0, "tool_use": 8.5, "vision": 0.0,
+                      "long_context": 8.0, "structured_output": 8.5, "speed": 9.0, "cost": 9.5},
+        spec_notes=("上下文 256K、纯文本、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.03666 / 输出 0.07333 pts 每百万 tokens"),
+    ),
+    _amd_preset(
+        "qwen4-35b-a3b", "Qwen4 35B-A3B", 1_048_576,
+        "通义 Qwen4 35B-A3B 开源模型 · AMD Token Factory（1M 上下文，多模态）",
+        capabilities={"coding": 8.5, "reasoning": 8.5, "tool_use": 8.5, "vision": 8.0,
+                      "long_context": 10.0, "structured_output": 8.5, "speed": 8.5, "cost": 9.5},
+        spec_notes=("上下文 1M、图片输入、工具调用、reasoning_effort（目录实测）",
+                    "计费输入 0.035 / 输出 0.07 pts 每百万 tokens"),
+    ),
 )
 
 #: Exact match first, then longest-suffix match on the family name.
@@ -852,6 +1207,14 @@ def match_preset(
     **供应商专属条目优先**：``preset_for("kimi-k3", "moonshot")`` 拿月之暗面词表
     （low/high/max），``preset_for("kimi-k3", "sensenova")`` 拿商汤词表
     （low/medium/high/max）。没传 provider 时用通用条目，都没有再退最长后缀。
+
+    **绝不把别家供应商的专属条目套到当前供应商**（2026-12-22 修）：旧逻辑在
+    既没有本家专属条目、也没有通用条目时回落 ``entries[0]``，于是 AMD 的
+    ``DeepSeek-V4.1-Flash`` 命中了华为云专属条目，市场「说明」写着
+    「华为云 MaaS V4.1 Flash 旧版（20260910），11-30 下线」；商汤的
+    ``glm-5.3`` 顶着 NVIDIA 的说明。指定了 ``provider_id`` 时，专属条目只对
+    自己的供应商生效；都不匹配就继续按后缀找通用条目，找不到返回 ``None``
+    （由 ``preset_for`` 回落成诚实的「未收录」猜测）。
     """
     normalized = _normalize(upstream_id)
     entries = _BY_FAMILY.get(normalized)
@@ -863,21 +1226,30 @@ def match_preset(
         for item in entries:
             if item.provider is None:
                 return item
-        return entries[0]
+        if provider_id is None:
+            return entries[0]
     # Longest-suffix wins so "deepseek-v4-flash-0731" -> deepseek-v4-flash, not "v4".
     best: ModelPreset | None = None
     for family, items in _BY_FAMILY.items():
+        if family == normalized:
+            continue
         if not (
             normalized.endswith(family) or normalized.startswith(family)
         ):
             continue
         if best is not None and len(family) <= len(best.family):
             continue
-        # 优先选匹配供应商的，其次通用
+        # 优先选匹配供应商的，其次通用；都没有就跳过这个家族——
+        # 别把别家专属条目当成通用规格（见函数开头说明）。
         pick = None
         if provider_id:
             pick = next((i for i in items if i.provider == provider_id), None)
-        pick = pick or next((i for i in items if i.provider is None), None) or items[0]
+        pick = pick or next((i for i in items if i.provider is None), None)
+        if pick is None:
+            if provider_id is None:
+                pick = items[0]
+            else:
+                continue
         best = pick
     return best
 

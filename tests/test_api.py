@@ -2540,6 +2540,64 @@ async def test_verify_probe_gives_a_real_token_budget(api) -> None:
     assert harness.adapter.calls[-1]["max_tokens"] == 200
 
 
+async def test_verify_rotates_to_the_next_key_after_a_429(api) -> None:
+    """商汤真实 RPM=1 次/分钟/账号：同一把 Key 连探必撞 429。
+
+    旧实现整个目录只用同一把 Key，于是第一个模型成功、后面一整列「限流中」。
+    现在 429 必须换下一把 Key 重试，而不是把限流当成模型级结论。
+    """
+    client, harness = api
+    harness.adapter.queue(
+        Behavior(status=429, error_message="EndpointRPMExceeded"),
+        Behavior(text="hi"),
+    )
+    r = await client.post(
+        "/zkadmin/providers/fake/models/verify",
+        json={"models": ["m1"], "timeout_seconds": 5},
+        headers=BURNER_HEADERS,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["usable"] == 1
+    assert body["rate_limited"] == 0
+    creds = [c["credential_id"] for c in harness.adapter.calls]
+    assert len(creds) == 2 and creds[0] != creds[1], "429 后必须换下一把 Key 重试"
+
+
+async def test_verify_spreads_models_across_accounts(api) -> None:
+    """一次验证多个模型时要分散到不同账号，不能把 3 个模型都压在 key-1 上。"""
+    client, harness = api
+    harness.adapter.queue(*[Behavior(text="ok") for _ in range(3)])
+    r = await client.post(
+        "/zkadmin/providers/fake/models/verify",
+        json={"models": ["a", "b", "c"], "timeout_seconds": 5},
+        headers=BURNER_HEADERS,
+    )
+    assert r.json()["usable"] == 3
+    creds = [c["credential_id"] for c in harness.adapter.calls]
+    assert len(set(creds)) == 3, f"模型没有按账号轮换：{creds}"
+
+
+async def test_verify_all_keys_rate_limited_is_not_a_model_verdict(api) -> None:
+    """全部 Key 都 429 时：结论是「限流·未判定」，要明确说不是模型不可用。"""
+    client, harness = api
+    harness.adapter.queue(
+        *[Behavior(status=429, error_message="EndpointRPMExceeded") for _ in range(3)]
+    )
+    r = await client.post(
+        "/zkadmin/providers/fake/models/verify",
+        json={"models": ["m1"], "timeout_seconds": 5},
+        headers=BURNER_HEADERS,
+    )
+    body = r.json()
+    assert body["usable"] == 0
+    assert body["rate_limited"] == 1
+    got = body["results"][0]
+    assert got["verdict"] == "rate_limited"
+    assert "不是模型不可用" in got["message"]
+    assert len(harness.adapter.calls) == 3, "应轮换尝试全部 3 把 Key"
+
+
 async def test_cached_tokens_survive_the_whole_chain(fake_adapter) -> None:
     """上游报的缓存数要一路活到 DB——否则成本高估近一个数量级。
 

@@ -518,6 +518,63 @@ async def test_market_falls_back_to_plain_id_list(write_api) -> None:
     assert all(row["context_window_source"] == "preset" for row in rows)
 
 
+async def test_market_flags_non_chat_models_and_keeps_curated_descriptions(write_api) -> None:
+    """上游明确报非 text 输出的模型要标成非对话模型；上游自带的运维样板说明
+    不能盖掉策展预设的说明。"""
+    client, harness, _ = write_api
+
+    class Adapter(FakeAdapter):
+        async def model_catalogue(self, credential=None):
+            return {
+                "Clef": {
+                    "id": "Clef",
+                    "output": ["decision"],
+                    "description": "Dynamic aux-router service managed by Model Ops",
+                    "context_length": 0,
+                },
+                "DeepSeek-V4.1-Flash": {
+                    "id": "DeepSeek-V4.1-Flash",
+                    "output": ["text"],
+                    "architecture": {"input_modalities": ["text", "image"],
+                                     "output_modalities": ["text"]},
+                    "supported_parameters": ["temperature", "tools", "reasoning_effort"],
+                    "context_length": 1048576,
+                },
+            }
+
+    harness.container.router.register_adapter(
+        "fake", Adapter(harness.container.config.providers["fake"]))
+    res = await client.get("/zkadmin/providers/fake/models", headers=ADMIN)
+    rows = {r["upstream_model"]: r for r in res.json()["data"]}
+    assert rows["Clef"]["chat_capable"] is False
+    assert "非对话模型" in rows["Clef"]["preset"]["description"]
+    assert "Model Ops" not in rows["Clef"]["preset"]["description"]
+    ds = rows["DeepSeek-V4.1-Flash"]
+    assert ds["chat_capable"] is True
+    assert ds["output_modalities"] == ["text"]
+    assert ds["discovered"]["vision_input"] is True
+    assert ds["discovered"]["tools"] is True
+    assert "1214" in ds["preset"]["description"]
+    assert ds["docs_checked_at"] == "2026-12-22"
+
+
+def test_modelscope_fallback_description_is_marked_as_fallback() -> None:
+    """社区页缺 Description 时的「任务｜下载次数」只是兜底，不是官方说明。"""
+    from app.models.catalogue_info import _describe
+
+    fallback = _describe(
+        {"Tasks": [{"ChineseName": "视觉多模态理解"}], "Downloads": 31017},
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    )
+    assert fallback["description_source"] == "fallback"
+    official = _describe(
+        {"Description": "真实模型介绍", "Tasks": []},
+        "x/y",
+    )
+    assert official["description_source"] == "official"
+    assert official["description"] == "真实模型介绍"
+
+
 # --------------------------------------------------------------------------- #
 # 手填上游模型 ID：接口目录不等于「这个供应商全部能调的模型」
 # --------------------------------------------------------------------------- #

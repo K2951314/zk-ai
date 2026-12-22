@@ -1949,8 +1949,23 @@ async function openMarketModal(presetPid) {
       const next = merge ? { ...verifyMap } : {};
       (r.results || []).forEach(x => { next[x.upstream_model] = x; });
       verifyMap = next;
-      const dead = (r.checked || 0) - (r.usable || 0);
-      toast(`验证完成：${r.usable}/${r.checked} 可调用` + (dead ? `，${dead} 个不可用` : ""),
+      const limited = r.rate_limited || 0;
+      const dead = Math.max(0, (r.checked || 0) - (r.usable || 0) - limited);
+      const vn = $("#mk-vnote");
+      if (vn) {
+        const limitedNames = (r.results || []).filter(x => x.verdict === "rate_limited")
+          .map(x => x.upstream_model);
+        if (limitedNames.length) {
+          vn.style.display = "block";
+          vn.textContent = `限流未判定：${limitedNames.join("、")}——这是账号配额/并发状态，不是模型不可用；可稍后重试或直接添加`;
+        } else {
+          vn.style.display = "none";
+          vn.textContent = "";
+        }
+      }
+      toast(`验证完成：${r.usable}/${r.checked} 可调用`
+            + (limited ? `，${limited} 个限流未判定（不是模型不可用）` : "")
+            + (dead ? `，${dead} 个不可用` : ""),
             dead ? "err" : "ok");
       if (typeof window.__mkRerender === "function") window.__mkRerender();
     } catch (err) { toast(err.message, "err"); }
@@ -1996,26 +2011,33 @@ async function openMarketModal(presetPid) {
         timeout: ["danger", "响应超时"],
         not_found: ["danger", "上游没有"],
         no_entitlement: ["danger", "套餐无权限"],
-        rate_limited: ["amber", "限流中"],
+        rate_limited: ["amber", "限流·未判定"],
         not_served: ["amber", "目录有·不服务"],
         error: ["amber", "报错"],
       };
       const render = (arr) => arr.map((x, idx) => {
         const v = verifyMap[x.upstream_model];
         const [tone, label] = v ? (VERDICT[v.verdict] || ["amber", v.verdict]) : ["gray", "未验证"];
+        // 限流是配额/并发状态，不是模型级结论——不能打 ⛔，也不能禁止添加。
+        const transient = v && v.verdict === "rate_limited";
+        const nonChat = x.chat_capable === false;
+        const blocked = v && !v.ok && !transient;
         const cell = v
-          ? `<span class="pill ${tone}" title="${esc(v.message || "")}">${v.ok ? "✅" : "⛔"} ${esc(label)}</span>`
+          ? `<span class="pill ${tone}" title="${esc(v.message || "")}">${v.ok ? "✅" : (transient ? "⏳" : "⛔")} ${esc(label)}</span>`
           : (x.probed
             ? '<span class="pill healthy" title="已真发请求验证过可用，无需再验证">✅ 实测可用</span>'
             : '<span class="pill gray" title="点上方「验证可调用」">未验证</span>');
+        const addBtn = nonChat
+          ? `<button class="mini" disabled title="不是对话模型（输出类型：${esc((x.output_modalities || []).join(" / ") || "非文本")}），不能加入对话链路">＋ 添加</button>`
+          : `<button class="mini primary" data-add-model="${idx}" ${blocked ? 'disabled title="实测不可调用，别加"' : ""}>＋ 添加</button>`;
         return `
         <tr class="${x.already_added ? "muted" : ""}">
           <td class="acts">${x.already_added
             ? '<span class="pill gray">已收录</span>'
-            : `<button class="mini primary" data-add-model="${idx}" ${v && !v.ok ? 'disabled title="实测不可调用，别加"' : ""}>＋ 添加</button>`}</td>
-          <td class="name"><b>${esc(x.suggested_model_id)}</b>${x.probed ? '<span class="chip" title="本项目已真发请求验证可用；上游目录里可能没列它">实测可用</span>' : (x.manual ? '<span class="chip" title="接口目录里没有，是手填后实测的">手填</span>' : "")}<span class="sub">${esc(x.upstream_model)}</span></td>
+            : addBtn}</td>
+          <td class="name"><b>${esc(x.suggested_model_id)}</b>${nonChat ? '<span class="chip amber" title="上游标注的输出不是文本/对话——加进对话链路第一次请求就会失败">非对话模型</span>' : ""}${x.probed ? '<span class="chip" title="本项目已真发请求验证可用；上游目录里可能没列它">实测可用</span>' : (x.manual ? '<span class="chip" title="接口目录里没有，是手填后实测的">手填</span>' : "")}<span class="sub">${esc(x.upstream_model)}</span></td>
           <td class="small">${cell}</td>
-          <td class="small">${fmtK(x.preset.context_window)}
+          <td class="small">${nonChat ? "—" : fmtK(x.preset.context_window)}
             ${x.context_window_conflict
               ? `<span class="chip amber" title="供应商目录报 ${esc(String(x.context_window_conflict.provider))}，官方文档是 ${esc(String(x.context_window_conflict.spec))}——已按较大的那个填，加之前先点「验证可调用」确认">⚠ 目录与文档不一致</span>`
               : (x.discovered_known
@@ -2023,7 +2045,7 @@ async function openMarketModal(presetPid) {
                   : (x.context_window_source === "official"
                       ? '<span class="chip" title="来自模型社区官方资料页">官方</span>'
                       : '<span class="chip muted" title="官方未公开，按模型名经验预估">预估</span>'))}</td>
-          <td class="small muted">${esc(x.preset.description)}</td>
+          <td class="small muted">${esc(x.preset.description)}${x.docs_checked_at ? `<span class="sub" style="display:block">核对于 ${esc(x.docs_checked_at)}</span>` : ""}</td>
           <td class="small">${x.preset.input_price
             ? ("$" + x.preset.input_price + "/" + x.preset.output_price
                 + (x.preset.price_source === "reference"
@@ -2099,6 +2121,7 @@ async function openMarketModal(presetPid) {
           <input id="mk-q" size="22" placeholder="搜索模型名 / 说明…" style="flex:1">
           <span class="small muted" id="mk-count"></span>
         </div>
+        <div id="mk-vnote" class="pill amber" style="display:none;margin-bottom:8px"></div>
         <div class="tablewrap" style="max-height:55vh"><table>
           <thead><tr><th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">可调用</th><th scope="col">上下文</th><th scope="col">说明</th><th scope="col">牌价 $/Mtok</th></tr></thead>
           <tbody id="mk-rows"></tbody>
@@ -2117,14 +2140,15 @@ async function openMarketModal(presetPid) {
       updateCount();
       // 手填的 ID 一定逐个实测：目录里没有它们，更不能让运营者凭名字猜。
       // 只探这几个，不把整个目录几十个都跑一遍（那是几分钟到几十分钟的等待）。
+      const verifiable = items.filter(x => x.chat_capable !== false);
       if (manual.length) {
         runVerify(manual, true, pid);
-      } else if (items.length <= AUTO_VERIFY_MAX) {
+      } else if (verifiable.length && verifiable.length <= AUTO_VERIFY_MAX) {
         // 目录不大就自动验证一遍（理由见 AUTO_VERIFY_MAX 的注释）
-        runVerify(items.map(x => x.upstream_model).slice(0, VERIFY_CAP), false, pid);
+        runVerify(verifiable.map(x => x.upstream_model).slice(0, VERIFY_CAP), false, pid);
       } else {
         $("#mk-verify").title =
-          `目录有 ${items.length} 个模型，超过自动验证上限 ${AUTO_VERIFY_MAX} 个`
+          `目录有 ${verifiable.length} 个对话模型，超过自动验证上限 ${AUTO_VERIFY_MAX} 个`
           + `——带「实测可用」标签的已经真发请求验过，其余用搜索框缩小范围后点「验证可调用」`;
       }
     } catch (err) { $("#mk-list").innerHTML = `<span class="pill red">${esc(err.message)}</span>`; }
