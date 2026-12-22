@@ -9,6 +9,7 @@ import asyncio
 import os
 import re
 import time
+from contextlib import suppress
 from typing import Any
 
 from fastapi import Body, HTTPException, Query, status
@@ -47,7 +48,7 @@ from app.models.provider import (
 )
 from app.models.request import ChatCompletionRequest, ChatMessage
 from app.providers.base import ProviderContext
-from app.retry.classifier import ErrorClassifier
+from app.retry.classifier import ErrorClassifier, ThrottleKind, classify_throttle
 from app.routing.limits import RateLimitRule
 
 
@@ -321,15 +322,36 @@ def _probe_credentials(container: Any, provider_id: str) -> list[Any]:
     return sorted(credentials, key=sort_key)
 
 
-def _probe_admit(container: Any, provider_id: str, credential: Any) -> bool:
-    """验证请求也是真实上游请求：记进本地限流记账，额度用完就别再发。"""
+def _probe_has_quota(container: Any, provider_id: str, credential: Any) -> bool:
+    """本地限流记账里这把 Key 还有额度吗（没额度就别发注定 429 的请求）。"""
     limiter = getattr(container, "rate_limiter", None)
     if limiter is None:
         return True
     try:
-        return bool(limiter.admit(provider_id, credential.id, credential.tags))
+        return float(limiter.remaining(provider_id, credential.id, credential.tags)) > 0
     except Exception:
         return True
+
+
+def _probe_record(
+    container: Any, provider_id: str, credential: Any, result: dict[str, Any]
+) -> None:
+    """把这次真实上游调用记进本地限流记账。
+
+    **共享 TPM 池的 429 不记账**：实测商汤 ``resource pool tpm exhausted`` 是
+    模型/资源池级配额（9 把 Key 全 429），但 429 请求本身不消耗每账号的 RPM；
+    若把 9 把都记成已用，后面本来能用的模型（如 sensenova-6.9-flash）会被本地
+    限流闸挡住，整页又变成「限流中」。
+    """
+    if result.get("verdict") == "rate_limited":
+        kind = classify_throttle(str(result.get("message") or ""))
+        if kind is ThrottleKind.THROUGHPUT:
+            return
+    limiter = getattr(container, "rate_limiter", None)
+    if limiter is None:
+        return
+    with suppress(Exception):
+        limiter.admit(provider_id, credential.id, credential.tags)
 
 
 async def _verify_with_rotation(
@@ -341,7 +363,13 @@ async def _verify_with_rotation(
     probe_seconds: float,
     offset: int,
 ) -> dict[str, Any]:
-    """按账号轮换 Key 实测一个模型：429 是配额状态，换下一把 Key 再试。"""
+    """按账号轮换 Key 实测一个模型：按账号计的 429 换下一把 Key 再试。
+
+    - 频率/未知 429（如 ``EndpointRPMExceeded``）：换下一把 Key；
+    - **共享 TPM 池 429**（``resource pool tpm exhausted``）：换 Key 没用，
+      立刻停手并如实说明「共享池耗尽，不是模型不可用」——避免把 9 把 Key 全扫一遍；
+    - 其它结论（ok / 403 / 404 / 超时）：直接返回。
+    """
     count = len(credentials)
     if count == 0:
         return await _verify_one_model(
@@ -356,17 +384,26 @@ async def _verify_with_rotation(
             return await _verify_one_model(
                 container, adapter, provider, None, upstream, probe_seconds
             )
-        if not _probe_admit(container, provider.id, credential):
+        if not _probe_has_quota(container, provider.id, credential):
             skipped += 1
             continue
         tried += 1
-        credential.last_used_at = time.time()
         result = await _verify_one_model(
             container, adapter, provider, credential, upstream, probe_seconds
         )
+        _probe_record(container, provider.id, credential, result)
         if result.get("verdict") != "rate_limited":
+            credential.last_used_at = time.time()
             return result
         last = result
+        kind = classify_throttle(str(result.get("message") or ""))
+        if kind is ThrottleKind.THROUGHPUT:
+            base = str(result.get("message") or "")
+            result["message"] = (
+                f"{base}（上游共享 TPM 池耗尽，换 Key 无效——这是配额/并发状态，"
+                "不是模型不可用，稍后重试）"
+            )[:400]
+            return result
     if last is None:
         return {
             "upstream_model": upstream,

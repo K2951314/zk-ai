@@ -2578,6 +2578,35 @@ async def test_verify_spreads_models_across_accounts(api) -> None:
     assert len(set(creds)) == 3, f"模型没有按账号轮换：{creds}"
 
 
+async def test_verify_shared_tpm_429_stops_sweeping_and_does_not_block_next_model(api) -> None:
+    """商汤 ``resource pool tpm exhausted`` 是共享池耗尽：换 Key 无效，别扫光 9 把。
+
+    2026-12-22 线上实测：deepseek-flash 的 429 换 9 把 Key 全 429；若把每次 429
+    都记进本地限流账本，后面本来 200 的 sensenova-6.9-flash 会被本地闸挡住，
+    整页又变成「限流中」。
+    """
+    client, harness = api
+    harness.adapter.queue(
+        Behavior(status=429, error_message="resource pool tpm exhausted"),
+        Behavior(text="ok"),
+    )
+    r = await client.post(
+        "/zkadmin/providers/fake/models/verify",
+        json={"models": ["deepseek-flash", "sensenova-6.9-flash"], "timeout_seconds": 5},
+        headers=BURNER_HEADERS,
+    )
+    body = r.json()
+    assert body["usable"] == 1
+    assert body["rate_limited"] == 1
+    limited = body["results"][0]
+    assert limited["verdict"] == "rate_limited"
+    assert "共享 TPM 池耗尽" in limited["message"]
+    assert "不是模型不可用" in limited["message"]
+    # 第 1 个模型只打了 1 把 Key 就停手；第 2 个模型换个账号成功
+    assert len(harness.adapter.calls) == 2, harness.adapter.calls
+    assert harness.adapter.calls[0]["credential_id"] != harness.adapter.calls[1]["credential_id"]
+
+
 async def test_verify_all_keys_rate_limited_is_not_a_model_verdict(api) -> None:
     """全部 Key 都 429 时：结论是「限流·未判定」，要明确说不是模型不可用。"""
     client, harness = api
