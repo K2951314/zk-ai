@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.errors import (
@@ -46,16 +48,27 @@ from app.services.usage_service import UsageService
 
 logger = get_logger("services.request")
 
-#: 裁剪摘要的输出上限（tokens）。摘要要装进裁剪时预留的 placeholder_reserve，
-#: 两处必须同源：预留 = 上限 + 标头余量，见 ``_budget_history``。
-_SUMMARY_MAX_TOKENS = 1200
-#: 喂给摘要模型的被删段文本上限（字符）。被删段可以有几万 token，整段发给
-#: 快模型既撞它的 tpm 又慢；逐条截断保住「每轮发生了什么」的骨架。
-_SUMMARY_INPUT_CHARS = 48_000
+#: 裁剪摘要拼装后的总上限（估算 tokens）。摘要要装进裁剪时预留的
+#: placeholder_reserve，两处必须同源：预留 = 上限 + 标头余量，见
+#: ``_budget_history``。
+_SUMMARY_MAX_TOKENS = 2000
+#: 分块滚动摘要（2026-12-23）：被删段按**从头累计的固定步长**切块，块边界
+#: 只依赖前缀序列——裁剪点每轮往后滑几条时，靠前的块逐字不变、缓存命中，
+#: 只有尾部未满的那块需要重算。旧实现整段哈希，裁剪点一滑整段未命中，
+#: 每轮都要同步等一次摘要（阻塞首字）且摘要措辞抖动打碎上游前缀缓存。
+_SUMMARY_BLOCK_CHARS = 12_000
+#: 单块摘要的输出上限。块数多时拼装按总上限取舍（保首块 + 最新块）。
+_SUMMARY_BLOCK_MAX_TOKENS = 500
+#: 单次最多摘要的块数（首 2 + 尾 6，中间块跳过并在拼装里标明）。
+#: 被删段可以有几十万字符，不封顶会把一次裁剪变成几十次内部调用。
+_SUMMARY_MAX_BLOCKS = 8
+#: 块摘要并发上限。摘要别名走免费渠道（商汤 rpm 极小），并发太高只会
+#: 互相撞 429；3 路并行足够把首轮多块的等待压到一轮超时内。
+_SUMMARY_CONCURRENCY = 3
 _SUMMARY_PER_MESSAGE_CHARS = 1_500
-#: 摘要缓存条数上限（进程内 LRU）。同段历史每轮重发，缓存命中 = 同一份摘要
-#: 逐字复用，前缀稳定（上游前缀缓存不被摘要措辞抖动打碎），也不重复烧额度。
-_SUMMARY_CACHE_MAX = 64
+#: 摘要缓存条数上限（进程内 LRU，按块计）。块命中 = 同一份摘要逐字复用，
+#: 前缀稳定（上游前缀缓存不被摘要措辞抖动打碎），也不重复烧额度。
+_SUMMARY_CACHE_MAX = 256
 
 _SUMMARY_SYSTEM = (
     "你是上下文压缩器。把下面这段被裁剪掉的对话历史压成结构化摘要，"
@@ -67,33 +80,161 @@ _SUMMARY_SYSTEM = (
 )
 
 
-def _render_removed(removed: tuple[ChatMessage, ...]) -> str:
-    """被删段渲染成摘要模型的输入文本：逐条截断、总量封顶。
+@dataclass(frozen=True, slots=True)
+class TrimStats:
+    """一次裁剪的可观测结果，落进 ``requests`` 行（2026-12-23）。
+
+    此前摘要耗时不在请求记录里：首字慢到底是摘要同步阻塞还是上游慢，
+    事后无从区分。``fallback`` = 摘要尝试了但最终用了占位句（全失败）
+    或拼装不完整（部分块失败）；``cache_hit`` = 选中的块全部命中缓存。
+    """
+
+    trimmed_tokens: int = 0
+    summary_ms: float = 0.0
+    cache_hit: bool = False
+    fallback: bool = False
+
+
+def _trim_kwargs(stats: TrimStats) -> dict[str, Any]:
+    """TrimStats → ``RequestRepository.finish`` 的裁剪可观测参数。"""
+    return {
+        "trimmed_tokens": stats.trimmed_tokens,
+        "trim_summary_ms": stats.summary_ms,
+        "trim_summary_cache_hit": stats.cache_hit,
+        "trim_summary_fallback": stats.fallback,
+    }
+
+
+#: 长串 base64/哈希/十六进制：摘要模型读不懂，只烧输入 token。
+_LONG_BLOB_RE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
+
+
+def _slim_tool_text(text: str) -> str:
+    """确定性 tool output 瘦身（2026-12-23），只作用于摘要输入。
+
+    主请求上下文一个字不动——瘦身只决定「摘要模型看什么」。规则全是
+    无模型参与的机械变换，保住摘要真正需要的骨架：文件路径、报错行、
+    diff 的增删行、测试结论行；删掉重复日志、长串编码和超长行中段。
+    """
+    text = _LONG_BLOB_RE.sub(lambda m: f"[长串编码省略 {len(m.group())} 字符]", text)
+    lines = text.splitlines()
+    if "diff --git" in text:
+        # 只删 diff 的上下文行（空格开头）；增删行、文件头、以及 diff
+        # 之外的测试结论等行都保留——tool 输出常是 diff + 测试结果混合。
+        lines = [line for line in lines if not line.startswith(" ")][:120]
+    slimmed: list[str] = []
+    previous = ""
+    repeats = 0
+    for line in lines:
+        stripped = line.rstrip()
+        if stripped == previous and stripped:
+            repeats += 1
+            continue
+        if repeats:
+            slimmed.append(f"（上一行重复 {repeats} 次）")
+            repeats = 0
+        previous = stripped
+        if len(stripped) > 300:
+            stripped = stripped[:200] + "…（行中段省略）…" + stripped[-80:]
+        slimmed.append(stripped)
+    if repeats:
+        slimmed.append(f"（上一行重复 {repeats} 次）")
+    return "\n".join(slimmed).strip()
+
+
+def _render_message(message: ChatMessage) -> str:
+    """单条被删消息渲染成摘要输入：tool 内容先瘦身，逐条封顶。
 
     tool_calls 只留工具名与参数开头——摘要需要知道「调了什么」，不需要
-    完整参数；tool 结果同理截断。图片不进摘要（文本模型看不见，占位说明）。
+    完整参数。图片不进摘要（文本模型看不见）。
     """
+    text = message.text().strip()
+    if message.role == "tool":
+        text = _slim_tool_text(text)
+    if message.tool_calls:
+        calls = "；".join(
+            f"调用 {call.function.name}({(call.function.arguments or '')[:200]})"
+            for call in message.tool_calls
+        )
+        text = f"{text}\n{calls}".strip()
+    if not text:
+        return ""
+    if len(text) > _SUMMARY_PER_MESSAGE_CHARS:
+        text = text[:_SUMMARY_PER_MESSAGE_CHARS] + "…（截断）"
+    return f"[{message.role}] {text}"
+
+
+def _chunk_removed(removed: tuple[ChatMessage, ...]) -> list[str]:
+    """被删段切成固定步长的块（见 ``_SUMMARY_BLOCK_CHARS`` 的说明）。
+
+    边界按从头累计的渲染字符数定：裁剪点后移只会让尾块变长、或在尾部
+    新增一块，靠前块的文本逐字不变，块级缓存因此能跨轮命中。
+    """
+    blocks: list[str] = []
     parts: list[str] = []
-    total = 0
+    size = 0
     for message in removed:
-        text = message.text().strip()
-        if message.tool_calls:
-            calls = "；".join(
-                f"调用 {call.function.name}({(call.function.arguments or '')[:200]})"
-                for call in message.tool_calls
-            )
-            text = f"{text}\n{calls}".strip()
-        if not text:
+        part = _render_message(message)
+        if not part:
             continue
-        if len(text) > _SUMMARY_PER_MESSAGE_CHARS:
-            text = text[:_SUMMARY_PER_MESSAGE_CHARS] + "…（截断）"
-        part = f"[{message.role}] {text}"
-        if total + len(part) > _SUMMARY_INPUT_CHARS:
-            parts.append("…（更早历史过长，摘要输入已截断）")
-            break
+        if parts and size + len(part) > _SUMMARY_BLOCK_CHARS:
+            blocks.append("\n\n".join(parts))
+            parts, size = [], 0
         parts.append(part)
-        total += len(part)
-    return "\n\n".join(parts)
+        size += len(part)
+    if parts:
+        blocks.append("\n\n".join(parts))
+    return blocks
+
+
+def _select_blocks(blocks: list[str]) -> tuple[list[int], bool]:
+    """选要摘要的块下标：超上限时保首 2 + 尾 6，中间跳过。
+
+    返回 (下标列表, 是否跳过了中间块)。首块通常含任务目标与约束，
+    尾块是刚被裁掉的最近上下文，两头都比中间过程值钱。
+    """
+    if len(blocks) <= _SUMMARY_MAX_BLOCKS:
+        return list(range(len(blocks))), False
+    head = list(range(2))
+    tail = list(range(len(blocks) - (_SUMMARY_MAX_BLOCKS - 2), len(blocks)))
+    return head + tail, True
+
+
+def _est_tokens(text: str) -> int:
+    """拼装封顶用的粗估：CJK 字符按 1 token，其余按 4 字符 1 token。"""
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    return cjk + (len(text) - cjk) // 4
+
+
+def _assemble_summaries(
+    summaries: list[tuple[int, str | None]], *, skipped_middle: bool
+) -> tuple[str | None, bool]:
+    """块摘要按序拼装并封顶。返回 (拼装文本或 None, 是否不完整)。
+
+    超总上限时保首块 + 最新块、丢中间块摘要并标明——与选块同一取舍。
+    全部块失败返回 None，调用方退回占位句。
+    """
+    ok = [(index, text) for index, text in summaries if text]
+    if not ok:
+        return None, True
+    incomplete = skipped_middle or len(ok) < len(summaries)
+    chosen = ok
+    if sum(_est_tokens(text) for _, text in ok) > _SUMMARY_MAX_TOKENS:
+        incomplete = True
+        first, rest = ok[0], ok[1:]
+        kept: list[tuple[int, str]] = []
+        budget = _SUMMARY_MAX_TOKENS - _est_tokens(first[1])
+        for index, text in reversed(rest):
+            cost = _est_tokens(text)
+            if cost > budget:
+                continue
+            kept.append((index, text))
+            budget -= cost
+        chosen = [first, *reversed(kept)]
+    parts = [text for _, text in chosen]
+    if incomplete:
+        parts.append("（注：部分更早历史的摘要已省略或失败，以上摘要可能不完整。）")
+    return "\n\n".join(parts), incomplete
 
 
 class RequestService:
@@ -126,7 +267,7 @@ class RequestService:
     # ------------------------------------------------------------------ #
     async def _budget_history(
         self, request: ChatCompletionRequest, *, request_id: str
-    ) -> None:
+    ) -> TrimStats:
         """Trim an over-long history *before* the token gate sees it.
 
         Ordering matters: the gate asks ``Router.plan`` whether any deployment
@@ -142,16 +283,27 @@ class RequestService:
         摘要的可用性绑架，更不能搞坏主请求。
         """
         if self.trim_history_tokens <= 0:
-            return
+            return TrimStats()
         reserve = _SUMMARY_MAX_TOKENS + 128 if self.trim_summary_model else 0
         result = trim_history(
             request, budget=self.trim_history_tokens, placeholder_reserve=reserve
         )
-        if not result.changed or not self.trim_summary_model:
-            return
-        summary = await self._summarize_removed(result.removed_messages, request_id=request_id)
+        if not result.changed:
+            return TrimStats()
+        if not self.trim_summary_model:
+            return TrimStats(trimmed_tokens=result.saved_tokens)
+        started = time.perf_counter()
+        summary, cache_hit, incomplete = await self._summarize_removed(
+            result.removed_messages, request_id=request_id
+        )
+        stats = TrimStats(
+            trimmed_tokens=result.saved_tokens,
+            summary_ms=(time.perf_counter() - started) * 1000,
+            cache_hit=cache_hit,
+            fallback=summary is None or incomplete,
+        )
         if not summary:
-            return
+            return stats
         placeholder = request.messages[result.placeholder_index]
         request.messages[result.placeholder_index] = placeholder.model_copy(
             update={
@@ -163,56 +315,104 @@ class RequestService:
                 )
             }
         )
+        return stats
 
     async def _summarize_removed(
         self, removed: tuple[ChatMessage, ...], *, request_id: str
-    ) -> str | None:
-        """被删段 → 结构化摘要；失败/超时/空结果一律返回 None（退回占位句）。
+    ) -> tuple[str | None, bool, bool]:
+        """被删段 → 分块滚动摘要。返回 (拼装摘要或 None, 全块缓存命中, 不完整)。
 
         内部请求直走 ``scheduler.execute``、不经 ``RequestService``：天然
         不会再触发裁剪摘要（防递归），也不写用户请求的审计行。代价是它
         不进 usage 记账——摘要的 token 消耗只在上游账单里，网关统计看不到，
-        这是刻意的取舍（给内部调用单开审计口径不值得）。
+        这是刻意的取舍（给内部调用单开审计口径不值得）；耗时与命中情况
+        由 TrimStats 落进主请求行，足够事后归因。
+
+        块级缓存 + 并行：靠前块跨轮命中、只有尾块重算；未命中块并行
+        摘要（并发封顶防撞免费渠道 rpm），总等待不超过
+        ``trim_summary_timeout``，到点未完成的块按失败处理、已完成的
+        进缓存供下一轮命中。部分块失败仍拼装可用部分（标明不完整），
+        全部失败才退回占位句。
         """
-        transcript = _render_removed(removed)
-        if not transcript:
-            return None
+        blocks = _chunk_removed(removed)
+        if not blocks:
+            return None, False, True
+        selected, skipped_middle = _select_blocks(blocks)
+        semaphore = asyncio.Semaphore(_SUMMARY_CONCURRENCY)
+        results: dict[int, str | None] = {}
+        hits: dict[int, bool] = {}
+
+        async def run_block(index: int) -> None:
+            summary, hit = await self._summarize_block(
+                blocks[index],
+                request_id=f"{request_id}-trim-summary-{index}",
+                semaphore=semaphore,
+            )
+            results[index] = summary
+            hits[index] = hit
+
+        tasks = [asyncio.create_task(run_block(index)) for index in selected]
+        _done, pending = await asyncio.wait(tasks, timeout=self.trim_summary_timeout)
+        for task in pending:
+            task.cancel()
+        if pending:
+            logger.warning(
+                "历史裁剪摘要 %d/%d 块在 %.0fs 内未完成，按失败处理",
+                len(pending),
+                len(tasks),
+                self.trim_summary_timeout,
+            )
+            await asyncio.gather(*pending, return_exceptions=True)
+        summaries = [(index, results.get(index)) for index in selected]
+        assembled, _incomplete = _assemble_summaries(
+            summaries, skipped_middle=skipped_middle
+        )
+        cache_hit = bool(selected) and all(hits.get(index) for index in selected)
+        # fallback 只认「块摘要失败」；选块跳过中间块、拼装封顶丢块是
+        # 设计内的取舍（拼装文本里已标明），不算退回。
+        fallback = assembled is None or any(text is None for _, text in summaries)
+        return assembled, cache_hit, fallback
+
+    async def _summarize_block(
+        self,
+        transcript: str,
+        *,
+        request_id: str,
+        semaphore: asyncio.Semaphore,
+    ) -> tuple[str | None, bool]:
+        """单块摘要：缓存命中直接返回；失败/空返回 (None, False)。"""
         cache_key = hashlib.sha256(
             (self.trim_summary_model + "\0" + transcript).encode()
         ).hexdigest()
         cached = self._summary_cache.get(cache_key)
         if cached is not None:
             self._summary_cache.move_to_end(cache_key)
-            return cached
+            return cached, True
         internal = ChatCompletionRequest(
             model=self.trim_summary_model,
             messages=[
                 ChatMessage(role="system", content=_SUMMARY_SYSTEM),
                 ChatMessage(role="user", content=transcript),
             ],
-            max_tokens=_SUMMARY_MAX_TOKENS,
+            max_tokens=_SUMMARY_BLOCK_MAX_TOKENS,
             temperature=0,
             stream=False,
         )
         try:
-            result = await asyncio.wait_for(
-                self.scheduler.execute(
-                    internal, request_id=f"{request_id}-trim-summary"
-                ),
-                timeout=self.trim_summary_timeout,
-            )
+            async with semaphore:
+                result = await self.scheduler.execute(internal, request_id=request_id)
         except Exception as exc:  # 摘要失败绝不许拖垮主请求，含超时与上游 429
-            logger.warning("历史裁剪摘要失败，退回占位句：%s", exc)
-            return None
+            logger.warning("历史裁剪块摘要失败：%s", exc)
+            return None, False
         choices = result.response.choices
         summary = choices[0].message.text().strip() if choices else ""
         if not summary:
-            logger.warning("历史裁剪摘要为空，退回占位句")
-            return None
+            logger.warning("历史裁剪块摘要为空")
+            return None, False
         self._summary_cache[cache_key] = summary
         while len(self._summary_cache) > _SUMMARY_CACHE_MAX:
             self._summary_cache.popitem(last=False)
-        return summary
+        return summary, False
 
     def _guard_input_size(self, request: ChatCompletionRequest) -> None:
         """估算 token 超限就拒，不发上游（``ZKAI_MAX_INPUT_TOKENS``，0=关闭）。
@@ -307,7 +507,7 @@ class RequestService:
     ) -> ChatCompletionResponse:
         """Run a non-streaming completion and return the canonical response."""
         request_id_var.set(request_id)
-        await self._budget_history(request, request_id=request_id)
+        trim_stats = await self._budget_history(request, request_id=request_id)
         self._guard_input_size(request)
         await self._start(request_id, request, client_ip=client_ip, user_agent=user_agent)
 
@@ -322,6 +522,7 @@ class RequestService:
                 error=exc,
                 http_status=getattr(exc, "http_status", 502),
                 attempts=getattr(exc, "attempts", []) or [],
+                trim_stats=trim_stats,
             )
             raise
         except asyncio.CancelledError:
@@ -330,15 +531,18 @@ class RequestService:
                 error=ClientDisconnected("client disconnected before completion"),
                 http_status=499,
                 attempts=attempts,
+                trim_stats=trim_stats,
             )
             raise
 
         response = result.response
         response.zk_ai = result.meta
-        await self._finalize_success(request_id, result)
+        await self._finalize_success(request_id, result, trim_stats=trim_stats)
         return response
 
-    async def _finalize_success(self, request_id: str, result: ExecutionResult) -> None:
+    async def _finalize_success(
+        self, request_id: str, result: ExecutionResult, *, trim_stats: TrimStats
+    ) -> None:
         meta: RoutingMeta = result.meta
         cost = 0.0
         if self.usage is not None:
@@ -373,6 +577,7 @@ class RequestService:
                     input_tokens=result.usage.prompt_tokens,
                     output_tokens=result.usage.completion_tokens,
                     cost_usd=cost,
+                    **_trim_kwargs(trim_stats),
                 ),
                 "persist request",
             )
@@ -384,6 +589,7 @@ class RequestService:
         error: ZKAIError,
         http_status: int,
         attempts: list[AttemptOutcome],
+        trim_stats: TrimStats,
     ) -> None:
         if self.requests is None:
             return
@@ -399,6 +605,7 @@ class RequestService:
                 attempt_count=len(attempts),
                 fallback_used=len(attempts) > 1,
                 routing_reason=None,
+                **_trim_kwargs(trim_stats),
             ),
             "persist failed request",
         )
@@ -447,9 +654,10 @@ class RequestService:
         #: is allowed to stop iterating right after that (the HTTP layer does), and
         #: closing the generator then is normal completion, not a cancellation.
         terminated = False
+        trim_stats = TrimStats()
 
         try:
-            await self._budget_history(request, request_id=request_id)
+            trim_stats = await self._budget_history(request, request_id=request_id)
             self._guard_input_size(request)
             async for event in self.scheduler.stream(
                 request, request_id=request_id, attempts_sink=attempts
@@ -496,6 +704,7 @@ class RequestService:
                 cancelled=cancelled,
                 attempts=attempts,
                 stream_duration_ms=(time.perf_counter() - stream_started) * 1000,
+                trim_stats=trim_stats,
             ), "persist stream lifecycle")
 
     async def _finish_stream(
@@ -510,6 +719,7 @@ class RequestService:
         cancelled: bool,
         attempts: list[AttemptOutcome],
         stream_duration_ms: float = 0.0,
+        trim_stats: TrimStats | None = None,
     ) -> None:
         stream_cost = 0.0
         if self.usage is not None and meta is not None and usage.total_tokens > 0:
@@ -550,6 +760,7 @@ class RequestService:
                 input_tokens=usage.prompt_tokens,
                 output_tokens=usage.completion_tokens,
                 cost_usd=stream_cost,
+                **_trim_kwargs(trim_stats or TrimStats()),
             )
         else:
             # 2026-11-26 修归因：客户端断开时原先一律记 `no_stream_meta`，
@@ -568,6 +779,7 @@ class RequestService:
                 # 没有 meta 也要记总时长：客户端断开时 meta 仍是 None，
                 # 而「它跑了多久才断」正是排查要看的那个数。
                 stream_duration_ms=stream_duration_ms,
+                **_trim_kwargs(trim_stats or TrimStats()),
             )
 
     # ------------------------------------------------------------------ #

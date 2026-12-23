@@ -109,6 +109,12 @@ class ProviderConfig(BaseModel):
     enabled: bool = True
     timeout: float = 60.0
     connect_timeout: float = 10.0
+    #: 流式首包超时（秒），0 = 关闭。只管「开流后多久没吐第一个 chunk」，
+    #: 不管整条流的读超时（那是 timeout）。给冷 prefill 长尾的供应商
+    #: （AMD 实测静默 50-70s、长尾 150s+）设一个上限：超时换腿，
+    #: 末腿超时则把前面的腿重排一轮。设太小会误杀正常冷 prefill，
+    #: 取值应明显高于该供应商的正常首包时间。
+    first_byte_timeout: float = 0.0
     #: Provider-wide retry ceiling for a single credential.
     max_retries: int = 2
     api_version: str | None = None

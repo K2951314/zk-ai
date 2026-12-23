@@ -65,6 +65,7 @@ from app.core.errors import (
     ConnectionFailureError,
     ContentFilterError,
     ContextLengthExceededError,
+    FirstByteTimeoutError,
     GatewayTimeoutError,
     InvalidRequestError,
     ModelNotFoundError,
@@ -497,6 +498,14 @@ class ErrorClassifier:
         # 2026-12-03 拆分：GatewayTimeoutError = 网关自己的墙钟预算超时（不冷却、
         # 不隔离）；UpstreamTimeoutError = 上游真的挂起（httpx.TimeoutException
         # 包装，冷却+隔离）。混为一谈会把 NVIDIA 类挂死保护关掉。
+        if isinstance(exc, FirstByteTimeoutError):
+            # 首包超时：换腿，不原地重试（重 prefill 更慢）、不冷却不隔离。
+            return ErrorInfo(
+                "timeout", ErrorClass.TRANSIENT, 408, exc.message,
+                retryable=False, switch_credential=False, switch_provider=True,
+                cooldown_scope="none", cooldown_seconds=0.0,
+                client_status=504,
+            )
         if isinstance(exc, GatewayTimeoutError) and not isinstance(exc, UpstreamTimeoutError):
             return self._budget_timeout(exc.message)
         if isinstance(exc, UpstreamTimeoutError):

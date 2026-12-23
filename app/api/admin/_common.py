@@ -222,6 +222,8 @@ class ProviderUpsertRequest(BaseModel):
     enabled: bool = True
     timeout: float = 60.0
     connect_timeout: float = 10.0
+    #: None = 控制台表单没管这个字段，保留现有值（见 upsert_provider）。
+    first_byte_timeout: float | None = None
     max_retries: int = 2
     api_version: str | None = None
     referer: str | None = None

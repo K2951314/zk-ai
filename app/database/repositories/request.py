@@ -75,6 +75,10 @@ class RequestRepository:
         routing_reason: str | None = None,
         latency_ms: float = 0.0,
         stream_duration_ms: float = 0.0,
+        trimmed_tokens: int = 0,
+        trim_summary_ms: float = 0.0,
+        trim_summary_cache_hit: bool = False,
+        trim_summary_fallback: bool = False,
         input_tokens: int = 0,
         output_tokens: int = 0,
         cost_usd: float = 0.0,
@@ -102,6 +106,12 @@ class RequestRepository:
             # 避免把一次二次 finalize 写成 0。
             if stream_duration_ms > 0:
                 row.stream_duration_ms = stream_duration_ms
+            # 裁剪可观测同理只在有值时覆盖，二次 finalize 不清零。
+            if trimmed_tokens > 0:
+                row.trimmed_tokens = trimmed_tokens
+                row.trim_summary_ms = trim_summary_ms
+                row.trim_summary_cache_hit = trim_summary_cache_hit
+                row.trim_summary_fallback = trim_summary_fallback
             row.input_tokens = input_tokens
             row.output_tokens = output_tokens
             row.total_tokens = input_tokens + output_tokens
@@ -156,6 +166,10 @@ class RequestRepository:
                     "stream": row.stream,
                     "latency_ms": row.latency_ms,
                     "stream_duration_ms": row.stream_duration_ms,
+                    "trimmed_tokens": row.trimmed_tokens,
+                    "trim_summary_ms": row.trim_summary_ms,
+                    "trim_summary_cache_hit": row.trim_summary_cache_hit,
+                    "trim_summary_fallback": row.trim_summary_fallback,
                     "tokens": row.total_tokens,
                     "started_at": row.started_at,
                 }
@@ -349,6 +363,10 @@ class RequestRepository:
                     "attempt_count": row.attempt_count,
                     "fallback_used": row.fallback_used,
                     "latency_ms": row.latency_ms,
+                    "trimmed_tokens": row.trimmed_tokens,
+                    "trim_summary_ms": row.trim_summary_ms,
+                    "trim_summary_cache_hit": row.trim_summary_cache_hit,
+                    "trim_summary_fallback": row.trim_summary_fallback,
                     "input_tokens": row.input_tokens,
                     "output_tokens": row.output_tokens,
                     "total_tokens": row.total_tokens,
@@ -382,6 +400,10 @@ class RequestRepository:
                 "fallback_used": row.fallback_used,
                 "routing_reason": row.routing_reason,
                 "latency_ms": row.latency_ms,
+                "trimmed_tokens": row.trimmed_tokens,
+                "trim_summary_ms": row.trim_summary_ms,
+                "trim_summary_cache_hit": row.trim_summary_cache_hit,
+                "trim_summary_fallback": row.trim_summary_fallback,
                 "input_tokens": row.input_tokens,
                 "output_tokens": row.output_tokens,
                 "total_tokens": row.total_tokens,

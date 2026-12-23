@@ -207,6 +207,13 @@ class RequestRecord(Base):
     #: ``latency_ms=0.0`` 就是这个原因——运营者分不清「首字节慢」还是
     #: 「生成慢」，而两者的对策完全不同。0 = 非流式或没测量。
     stream_duration_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    #: 历史裁剪可观测（2026-12-23）：裁掉的估算 tokens、摘要同步等待
+    #: 毫秒、块缓存是否全命中、是否退回/不完整。没有它们，首字慢分不清
+    #: 是摘要阻塞还是上游慢。0/False = 未裁剪或未配置摘要。
+    trimmed_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    trim_summary_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    trim_summary_cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    trim_summary_fallback: Mapped[bool] = mapped_column(Boolean, default=False)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)

@@ -58,7 +58,7 @@ class _FakeScheduler:
 def _service(scheduler: _FakeScheduler, **kwargs: Any) -> RequestService:
     return RequestService(
         scheduler=scheduler,  # type: ignore[arg-type]
-        trim_history_tokens=4_000,
+        trim_history_tokens=8_000,
         **kwargs,
     )
 
@@ -87,10 +87,10 @@ async def test_summary_replaces_placeholder_and_stays_in_budget() -> None:
     placeholder = _placeholder(request)
     assert "自动摘要" in placeholder.content
     assert SUMMARY in placeholder.content
-    assert request.estimated_input_tokens() <= 4_000
+    assert request.estimated_input_tokens() <= 8_000
     _assert_valid_shape(request.messages)
-    # 内部请求形状：摘要别名、非流式、带结构化要求
-    assert len(scheduler.calls) == 1
+    # 内部请求形状：摘要别名、非流式、带结构化要求；分块并行调用
+    assert len(scheduler.calls) >= 1
     internal = scheduler.calls[0]
     assert internal.model == "fast"
     assert internal.stream is False
@@ -128,8 +128,10 @@ async def test_same_segment_hits_cache_without_second_call() -> None:
     service = _service(scheduler, trim_summary_model="fast")
     first, second = _request(), _request()
     await service._budget_history(first, request_id="r1")
+    calls_after_first = len(scheduler.calls)
+    assert calls_after_first >= 1
     await service._budget_history(second, request_id="r2")
-    assert len(scheduler.calls) == 1
+    assert len(scheduler.calls) == calls_after_first
     assert _placeholder(first).content == _placeholder(second).content
 
 
@@ -148,3 +150,79 @@ async def test_tool_pairing_invariant_holds_with_summary() -> None:
     await service._budget_history(request, request_id="r1")
     assert SUMMARY in _placeholder(request).content
     _assert_valid_shape(request.messages)
+
+
+async def test_sliding_cut_reuses_prefix_blocks() -> None:
+    """裁剪点后移时靠前块命中缓存，只有尾部新块触发内部调用。"""
+    scheduler = _FakeScheduler()
+    service = _service(scheduler, trim_summary_model="fast")
+    first = _request()
+    await service._budget_history(first, request_id="r1")
+    calls_after_first = len(scheduler.calls)
+    # 追加两轮新对话，裁剪点随之后移，被删段变长
+    longer = ChatCompletionRequest(
+        model="ds", messages=_conversation(turns=42)
+    )
+    stats = await service._budget_history(longer, request_id="r2")
+    new_calls = len(scheduler.calls) - calls_after_first
+    assert 0 < new_calls < calls_after_first
+    assert stats.trimmed_tokens > 0
+    assert stats.summary_ms >= 0
+    assert stats.cache_hit is False  # 有新块未命中
+
+
+async def test_stats_report_cache_hit_and_fallback() -> None:
+    scheduler = _FakeScheduler()
+    service = _service(scheduler, trim_summary_model="fast")
+    await service._budget_history(_request(), request_id="r1")
+    stats = await service._budget_history(_request(), request_id="r2")
+    assert stats.cache_hit is True
+    assert stats.fallback is False
+
+    failing = _service(_FakeScheduler(mode="fail"), trim_summary_model="fast")
+    fail_stats = await failing._budget_history(_request(), request_id="r3")
+    assert fail_stats.fallback is True
+    assert fail_stats.trimmed_tokens > 0
+
+
+def test_tool_output_slimming_is_deterministic() -> None:
+    from app.services.request_service import _slim_tool_text
+
+    blob = "A" * 500
+    repeated = "\n".join(["same log line"] * 10)
+    diff = "diff --git a/x.py b/x.py\n@@ -1 +1 @@\n-old\n+new\n context line"
+    slimmed = _slim_tool_text(f"{blob}\n{repeated}\n{diff}")
+    assert blob not in slimmed
+    assert "长串编码省略" in slimmed
+    assert "重复 9 次" in slimmed
+    # diff 只留增删与文件头，上下文行被删
+    assert "+new" in slimmed
+    assert "context line" not in slimmed
+
+
+async def test_trim_stats_persist_to_request_row(tmp_path: Any) -> None:
+    """裁剪可观测字段落 requests 行，且二次 finish 不清零。"""
+    from app.database.db import Database
+    from app.database.repositories.request import RequestRepository
+
+    db = Database(f"sqlite+aiosqlite:///{tmp_path}/t.db")
+    await db.init()
+    repo = RequestRepository(db)
+    await repo.start(request_id="r1", requested_model="ds", stream=True)
+    await repo.finish(
+        "r1",
+        status="success",
+        http_status=200,
+        trimmed_tokens=12_345,
+        trim_summary_ms=678.0,
+        trim_summary_cache_hit=True,
+        trim_summary_fallback=False,
+    )
+    # 二次 finalize（不带裁剪字段）不得清零
+    await repo.finish("r1", status="success", http_status=200)
+    rows = await repo.recent(limit=1)
+    assert rows[0]["trimmed_tokens"] == 12_345
+    assert rows[0]["trim_summary_ms"] == 678.0
+    assert rows[0]["trim_summary_cache_hit"] is True
+    assert rows[0]["trim_summary_fallback"] is False
+    await db.dispose()

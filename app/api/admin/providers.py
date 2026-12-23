@@ -1410,6 +1410,10 @@ async def upsert_provider(payload: ProviderUpsertRequest, container: ContainerDe
         # to replace them wholesale.
         if not payload.options:
             provider.options = dict(existing.options)
+        # 控制台表单不编辑 first_byte_timeout：没传就保留现有值，
+        # 否则一次控制台保存会把 YAML 里配的首包超时静默清零。
+        if payload.first_byte_timeout is None:
+            provider.first_byte_timeout = existing.first_byte_timeout
     synced = None
     path = _source_file(container, "providers")
     if path is not None:

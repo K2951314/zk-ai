@@ -104,6 +104,27 @@ class Database:
             "stream_duration_ms",
             "ALTER TABLE requests ADD COLUMN stream_duration_ms FLOAT DEFAULT 0",
         ),
+        # 2026-12-23：历史裁剪可观测字段（摘要耗时/缓存/退回/裁掉量）。
+        (
+            "requests",
+            "trimmed_tokens",
+            "ALTER TABLE requests ADD COLUMN trimmed_tokens INTEGER DEFAULT 0",
+        ),
+        (
+            "requests",
+            "trim_summary_ms",
+            "ALTER TABLE requests ADD COLUMN trim_summary_ms FLOAT DEFAULT 0",
+        ),
+        (
+            "requests",
+            "trim_summary_cache_hit",
+            "ALTER TABLE requests ADD COLUMN trim_summary_cache_hit BOOLEAN DEFAULT 0",
+        ),
+        (
+            "requests",
+            "trim_summary_fallback",
+            "ALTER TABLE requests ADD COLUMN trim_summary_fallback BOOLEAN DEFAULT 0",
+        ),
     )
 
     async def init(self) -> None:

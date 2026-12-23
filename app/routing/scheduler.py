@@ -34,6 +34,7 @@ from typing import Any
 from app.core.errors import (
     AllAttemptsFailedError,
     ClientDisconnected,
+    FirstByteTimeoutError,
     GatewayTimeoutError,
     NoAvailableCredentialError,
     NoAvailableDeploymentError,
@@ -1068,7 +1069,14 @@ class Scheduler:
             if attempts_sink is not None:
                 attempts_sink.append(outcome)
 
-        for candidate in decision.candidates:
+        # 本地副本：末腿首包超时时要把前面的腿重排一轮（见开流失败处），
+        # 不能改 decision 本身（路由决策是审计口径）。
+        candidates = list(decision.candidates)
+        ttft_requeued = False
+        candidate_index = 0
+        while candidate_index < len(candidates):
+            candidate = candidates[candidate_index]
+            candidate_index += 1
             if not candidate.eligible:
                 continue
             if self.deployment_cooling_down(candidate.deployment.id):
@@ -1135,16 +1143,31 @@ class Scheduler:
                         request_id,
                         attempt_timeout=self._attempt_timeout(
                             wall_start,
-                            len(decision.candidates) - deployments_tried + 1,
+                            len(candidates) - deployments_tried + 1,
                         ),
                     )
                     started_wall = time.time()
                     started = time.perf_counter()
                     generator = adapter.stream(request, ctx)
                     first_chunk: ChatCompletionChunk | None = None
+                    ttft_timed_out = False
                     try:
                         self._enter_provider(candidate.provider)
-                        first_chunk = await anext(generator)
+                        first_byte_timeout = candidate.provider.first_byte_timeout
+                        if first_byte_timeout and first_byte_timeout > 0:
+                            try:
+                                first_chunk = await asyncio.wait_for(
+                                    anext(generator), timeout=first_byte_timeout
+                                )
+                            except TimeoutError:
+                                ttft_timed_out = True
+                                raise FirstByteTimeoutError(
+                                    f"供应商 {candidate.deployment.provider_id} "
+                                    f"超过 {first_byte_timeout:.0f} 秒未返回首包"
+                                    "（首包超时，换一条腿）"
+                                ) from None
+                        else:
+                            first_chunk = await anext(generator)
                     except StopAsyncIteration:
                         first_chunk = None
                     except asyncio.CancelledError:
@@ -1183,6 +1206,23 @@ class Scheduler:
                         logger.warning(
                             "stream open attempt %d failed: %s", attempt_number, info.error_type
                         )
+                        if (
+                            ttft_timed_out
+                            and candidate_index >= len(candidates)
+                            and not ttft_requeued
+                            and len(decision.candidates) > 1
+                        ):
+                            # 末腿首包超时：等了这么久，前面腿的限流窗口
+                            # 可能已经翻转，把整条链重排一轮再试（墙钟与
+                            # 尝试次数上限仍然兜底，不会无限循环）。
+                            ttft_requeued = True
+                            candidates.extend(
+                                c for c in decision.candidates if c.eligible
+                            )
+                            logger.info(
+                                "末腿首包超时，重排前面 %d 条腿再试一轮",
+                                len(decision.candidates),
+                            )
                         next_step = self._decide_open_stream(
                             info, stream_open_retries=stream_open_retries
                         )

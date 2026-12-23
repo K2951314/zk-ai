@@ -194,6 +194,17 @@ class GatewayTimeoutError(RequestTimeoutError):
     http_status = 504
 
 
+class FirstByteTimeoutError(GatewayTimeoutError):
+    """流式首包超时：供应商在配置时限内一个字节都没吐（2026-12-23）。
+
+    只由 Scheduler 的流式开流等待抛出，语义是「这条腿 prefill 太久、
+    换一条腿试」，不是上游坏了：classifier 给它不冷却、不隔离、
+    不原地重试（原地重试要重新 prefill，只会更慢），直接故障转移；
+    若它已是链上最后一条腿，调度器把前面的腿重排一轮（等了这么久，
+    前面腿的限流窗口可能已经翻转）。
+    """
+
+
 class UpstreamTimeoutError(RequestTimeoutError):
     """上游真的超时了（httpx.TimeoutException 包装）。
 
