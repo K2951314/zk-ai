@@ -83,6 +83,11 @@ request:
   # **默认关闭**：删上下文可能改变答案，要不要这个换血是产品决策。
   # 想省就先设成一个保守的大数（如 120000），再看日志里的「历史裁剪」WARNING。
   trim_history_tokens: ${ZKAI_TRIM_HISTORY_TOKENS:-0}
+  # 裁剪摘要模型（别名或模型名，如 fast），空 = 关闭、只留占位句。
+  # 开启后被裁掉的旧轮次先压成结构化摘要；失败/超时自动退回占位句。
+  trim_summary_model: ${ZKAI_TRIM_SUMMARY_MODEL:-}
+  # 摘要调用墙钟上限（秒），超时退回占位句。
+  trim_summary_timeout: ${ZKAI_TRIM_SUMMARY_TIMEOUT:-8}
 
 # ---------------------------------------------------------------------------
 # 配置文件监听：改完 config/*.yaml 自动生效，不用再点「重载配置」也不用重启

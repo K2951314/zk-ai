@@ -351,6 +351,10 @@ class Container:
         self.scheduler.max_request_seconds = max(0.0, self.settings.max_request_seconds)
         # RequestService 把裁剪预算捕获成了标量，同步补上。
         self.request_service.trim_history_tokens = max(0, self.settings.trim_history_tokens)
+        self.request_service.trim_summary_model = self.settings.trim_summary_model.strip()
+        self.request_service.trim_summary_timeout = max(
+            0.1, self.settings.trim_summary_timeout
+        )
         self.model_service.config = config
         self.health_service.config = config
         self.usage_service.config = config
@@ -549,6 +553,8 @@ async def build_container(
         request_repository=request_repository,
         usage_service=usage_service,
         trim_history_tokens=settings.trim_history_tokens,
+        trim_summary_model=settings.trim_summary_model,
+        trim_summary_timeout=settings.trim_summary_timeout,
     )
     agent_service = AgentService(
         settings=settings,

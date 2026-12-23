@@ -70,13 +70,20 @@ _PLACEHOLDER_RESERVE = 64
 
 @dataclass(frozen=True, slots=True)
 class TrimResult:
-    """Outcome of one trim decision."""
+    """Outcome of one trim decision.
+
+    ``removed_messages`` 是被删掉的那一段原文（按原顺序），供调用方生成
+    摘要替代占位句；``placeholder_index`` 是占位句在 ``messages`` 里的位置，
+    -1 表示没裁。两者都不改变裁剪本身的任何不变量。
+    """
 
     messages: list[ChatMessage]
     removed: int = 0
     saved_tokens: int = 0
     before_tokens: int = 0
     after_tokens: int = 0
+    removed_messages: tuple[ChatMessage, ...] = ()
+    placeholder_index: int = -1
 
     @property
     def changed(self) -> bool:
@@ -107,7 +114,10 @@ def _preamble_end(messages: list[ChatMessage]) -> int:
 
 
 def _trim_request(
-    request: ChatCompletionRequest, *, budget: int
+    request: ChatCompletionRequest,
+    *,
+    budget: int,
+    placeholder_reserve: int = _PLACEHOLDER_RESERVE,
 ) -> TrimResult:
     messages = list(request.messages)
     before = request.estimated_input_tokens()
@@ -119,7 +129,9 @@ def _trim_request(
     preamble_cost = sum(costs[:preamble_end])
     # Reserve room for the placeholder line; the final estimate is re-checked
     # exactly below, so this only has to be in the right ballpark.
-    tail_budget = budget - preamble_cost - _PLACEHOLDER_RESERVE
+    # placeholder_reserve 默认只够占位句；调用方打算把占位句换成模型摘要时
+    # 传更大的预留，裁完+摘要仍装进预算（摘要比占位句长一个数量级）。
+    tail_budget = budget - preamble_cost - max(_PLACEHOLDER_RESERVE, placeholder_reserve)
     if tail_budget <= 0:
         return TrimResult(messages=messages, before_tokens=before, after_tokens=before)
 
@@ -159,6 +171,8 @@ def _trim_request(
         saved_tokens=saved,
         before_tokens=before,
         after_tokens=after,
+        removed_messages=tuple(messages[preamble_end:best_cut]),
+        placeholder_index=preamble_end,
     )
 
 
@@ -174,14 +188,20 @@ def _placeholder(removed: int, saved_tokens: int) -> ChatMessage:
     )
 
 
-def trim_history(request: ChatCompletionRequest, *, budget: int) -> TrimResult:
+def trim_history(
+    request: ChatCompletionRequest,
+    *,
+    budget: int,
+    placeholder_reserve: int = _PLACEHOLDER_RESERVE,
+) -> TrimResult:
     """Budget *request*'s history in place, or leave it untouched.
 
     ``budget`` in estimated tokens; ``<= 0`` disables trimming entirely. The
     request's ``messages`` are replaced only when something was actually
     removed, so callers that pass the disabled default see zero change.
+    ``placeholder_reserve`` 见 ``_trim_request``：要换摘要时传大一点。
     """
-    result = _trim_request(request, budget=budget)
+    result = _trim_request(request, budget=budget, placeholder_reserve=placeholder_reserve)
     if not result.changed:
         return result
     request.messages = result.messages

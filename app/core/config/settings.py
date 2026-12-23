@@ -201,6 +201,13 @@ class Settings(BaseSettings):
     #: 要不要这个换血是产品决策，不该藏在默认值里。想省就先设成一个保守的大数
     #: （例如 120000），再看日志里的「历史裁剪」WARNING 与路由 reason 核对效果。
     trim_history_tokens: int = 0
+    #: 裁剪摘要模型（别名或模型名，如 ``fast``），空 = 关闭摘要。
+    #: 开启后被裁掉的旧轮次先经该模型压成结构化摘要替代占位句；摘要
+    #: 失败/超时自动退回占位句。只在 trim_history_tokens > 0 且真的
+    #: 发生裁剪时才调用，同段历史有进程内缓存，不会每轮重复烧额度。
+    trim_summary_model: str = ""
+    #: 摘要调用墙钟上限（秒）。超时退回占位句，绝不拖住主请求。
+    trim_summary_timeout: float = 8.0
     #: 是否把客户端传来的图片真正转发给上游（默认 true）。
     #: 背景：Codex 会把截图以 ``input_image`` 塞进 /v1/responses 的 input，
     #: 而网关以前**静默丢掉**它——上游收到的是空 tool 消息，等于撒谎「这个工具
@@ -445,6 +452,8 @@ RUNTIME_RELOADABLE_FIELDS: frozenset[str] = frozenset(
         "max_input_tokens",
         "max_request_seconds",
         "trim_history_tokens",
+        "trim_summary_model",
+        "trim_summary_timeout",
         "forward_images",
         "default_max_tokens",
         "health_check_mode",

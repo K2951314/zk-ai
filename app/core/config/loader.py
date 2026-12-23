@@ -65,6 +65,8 @@ _SETTINGS_SECTIONS: dict[str, tuple[str, str]] = {
     # ZKAI_MAX_INPUT_TOKENS 没有桥接的坑——改 config.yaml 静默无效，用户只能
     # 改 .env。新的 config.yaml 键一律同时登记在这里，别再犯第二次。
     "request.trim_history_tokens": ("request", "trim_history_tokens"),
+    "request.trim_summary_model": ("request", "trim_summary_model"),
+    "request.trim_summary_timeout": ("request", "trim_summary_timeout"),
     # 2026-11-19：这两道闸此前只有环境变量入口，config.yaml 写了也不认；
     # 补桥接后随 reload 热更新（scheduler 每次请求重新读它们）。
     "request.max_input_tokens": ("request", "max_input_tokens"),
