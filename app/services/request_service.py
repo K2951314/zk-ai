@@ -59,17 +59,22 @@ _SUMMARY_MAX_TOKENS = 2000
 _SUMMARY_BLOCK_CHARS = 12_000
 #: 单块摘要的输出上限。块数多时拼装按总上限取舍（保首块 + 最新块）。
 _SUMMARY_BLOCK_MAX_TOKENS = 500
-#: 单次最多摘要的块数（首 2 + 尾 3，中间块跳过并在拼装里标明）。
+#: 单次最多摘要的块数（首 2 + 尾 2，中间块跳过并在拼装里标明）。
 #: 被删段可以有几十万字符，不封顶会把一次裁剪变成几十次内部调用；
-#: 2026-12-23 线上实测 8 块在 20s 摘要上限内只完成 4 块，降到 5。
-_SUMMARY_MAX_BLOCKS = 5
+#: 2026-12-23 线上实测冷启动 8 块/5 块在 20s 摘要上限内都只完成约
+#: 一半（免费渠道并行互相挤），降到 4；滑动轮次只重算尾块，不受影响。
+_SUMMARY_MAX_BLOCKS = 4
 #: 块摘要并发上限。摘要别名走免费渠道（商汤按账号限 rpm，账号多），
-#: 5 路并行与块数上限对齐，首轮多块一波打完，不排队等第二波。
-_SUMMARY_CONCURRENCY = 5
+#: 4 路并行与块数上限对齐，首轮多块一波打完，不排队等第二波。
+_SUMMARY_CONCURRENCY = 4
 _SUMMARY_PER_MESSAGE_CHARS = 1_500
 #: 摘要缓存条数上限（进程内 LRU，按块计）。块命中 = 同一份摘要逐字复用，
 #: 前缀稳定（上游前缀缓存不被摘要措辞抖动打碎），也不重复烧额度。
 _SUMMARY_CACHE_MAX = 256
+#: 块摘要失败的负缓存秒数。失败块不进正缓存，若每轮都重试，冷启动
+#: 大会话会在缓存填满前每轮都付满摘要超时；负缓存让它先跳过、
+#: 用部分摘要，冷却过后再重试补齐。
+_SUMMARY_FAILURE_TTL = 300.0
 
 _SUMMARY_SYSTEM = (
     "你是上下文压缩器。把下面这段被裁剪掉的对话历史压成结构化摘要，"
@@ -189,7 +194,7 @@ def _chunk_removed(removed: tuple[ChatMessage, ...]) -> list[str]:
 
 
 def _select_blocks(blocks: list[str]) -> tuple[list[int], bool]:
-    """选要摘要的块下标：超上限时保首 2 + 尾 3，中间跳过。
+    """选要摘要的块下标：超上限时保首 2 + 尾 2，中间跳过。
 
     返回 (下标列表, 是否跳过了中间块)。首块通常含任务目标与约束，
     尾块是刚被裁掉的最近上下文，两头都比中间过程值钱。
@@ -262,6 +267,7 @@ class RequestService:
         #: 摘要调用的墙钟上限（秒）；超时退回占位句，绝不拖住主请求。
         self.trim_summary_timeout = max(0.1, trim_summary_timeout)
         self._summary_cache: OrderedDict[str, str] = OrderedDict()
+        self._summary_failures: dict[str, float] = {}
 
     # ------------------------------------------------------------------ #
     # Input size guard
@@ -344,11 +350,17 @@ class RequestService:
         hits: dict[int, bool] = {}
 
         async def run_block(index: int) -> None:
-            summary, hit = await self._summarize_block(
-                blocks[index],
-                request_id=f"{request_id}-trim-summary-{index}",
-                semaphore=semaphore,
-            )
+            try:
+                summary, hit = await self._summarize_block(
+                    blocks[index],
+                    request_id=f"{request_id}-trim-summary-{index}",
+                    semaphore=semaphore,
+                )
+            except asyncio.CancelledError:
+                # 总等待到点被取消的块也要进负缓存，否则下一轮再付满超时。
+                key = self._block_cache_key(blocks[index])
+                self._summary_failures[key] = time.monotonic() + _SUMMARY_FAILURE_TTL
+                raise
             results[index] = summary
             hits[index] = hit
 
@@ -374,6 +386,11 @@ class RequestService:
         fallback = assembled is None or any(text is None for _, text in summaries)
         return assembled, cache_hit, fallback
 
+    def _block_cache_key(self, transcript: str) -> str:
+        return hashlib.sha256(
+            (self.trim_summary_model + "\0" + transcript).encode()
+        ).hexdigest()
+
     async def _summarize_block(
         self,
         transcript: str,
@@ -382,13 +399,14 @@ class RequestService:
         semaphore: asyncio.Semaphore,
     ) -> tuple[str | None, bool]:
         """单块摘要：缓存命中直接返回；失败/空返回 (None, False)。"""
-        cache_key = hashlib.sha256(
-            (self.trim_summary_model + "\0" + transcript).encode()
-        ).hexdigest()
+        cache_key = self._block_cache_key(transcript)
         cached = self._summary_cache.get(cache_key)
         if cached is not None:
             self._summary_cache.move_to_end(cache_key)
             return cached, True
+        failed_until = self._summary_failures.get(cache_key, 0.0)
+        if failed_until > time.monotonic():
+            return None, False
         internal = ChatCompletionRequest(
             model=self.trim_summary_model,
             messages=[
@@ -404,12 +422,15 @@ class RequestService:
                 result = await self.scheduler.execute(internal, request_id=request_id)
         except Exception as exc:  # 摘要失败绝不许拖垮主请求，含超时与上游 429
             logger.warning("历史裁剪块摘要失败：%s", exc)
+            self._summary_failures[cache_key] = time.monotonic() + _SUMMARY_FAILURE_TTL
             return None, False
         choices = result.response.choices
         summary = choices[0].message.text().strip() if choices else ""
         if not summary:
             logger.warning("历史裁剪块摘要为空")
+            self._summary_failures[cache_key] = time.monotonic() + _SUMMARY_FAILURE_TTL
             return None, False
+        self._summary_failures.pop(cache_key, None)
         self._summary_cache[cache_key] = summary
         while len(self._summary_cache) > _SUMMARY_CACHE_MAX:
             self._summary_cache.popitem(last=False)

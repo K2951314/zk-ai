@@ -708,7 +708,7 @@ ZK-AI/
 │                         # desktop_channels.py（桌面版通道只读盘点，A/B 两层）
 │                         # desktop_acp.py（桌面版 ACP 客户端，支持加载已有会话，见 docs/总控大脑-能力矩阵与差距分析-20261105.md 附录 D/E）
 │                         # 一键换机用外部 Skill 引擎，项目只留 .migrate/manifest.toml（见 §20.1）
-├── tests/                # conftest + 70 个测试模块，1643 个用例，全部 Mock
+├── tests/                # conftest + 70 个测试模块，1644 个用例，全部 Mock
 ├── 使用手册.md            # ⭐ 面向使用者：三步上手、改配置、常见问题（先看这个）
 ├── Dockerfile
 ├── docker-compose.yml
@@ -716,7 +716,7 @@ ZK-AI/
 └── LICENSE               # MIT
 ```
 
-规模：`app/` 123 个文件约 37,533 行，`tests/` 70 个测试模块 1643 个用例（约 29,778 行），
+规模：`app/` 123 个文件约 37,533 行，`tests/` 70 个测试模块 1644 个用例（约 29,778 行），
 `scripts/` 23 个文件约 7,000 行。（口径：`find app tests scripts -name '*.py' | xargs wc -l`；
 用例数由 `tests/test_doc_scale.py` 拿 pytest 真实收集数核对。）
 数字更新至 2026-12-23（分块滚动摘要/可观测/tool 瘦身/首包超时）；此前 2026-11-23：harness「经常中断」的第三根因——①心跳 UA 白名单补
@@ -1481,7 +1481,7 @@ python scripts/benchmark.py --stream --json             # 压流式路径，输�
 
 ## 18. 测试
 
-**1643 个用例，全部通过，零网络、零真实配额。**
+**1644 个用例，全部通过，零网络、零真实配额。**
 
 ```bash
 uv run pytest -q                                   # 全量

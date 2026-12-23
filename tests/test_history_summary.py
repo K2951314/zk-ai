@@ -226,3 +226,16 @@ async def test_trim_stats_persist_to_request_row(tmp_path: Any) -> None:
     assert rows[0]["trim_summary_cache_hit"] is True
     assert rows[0]["trim_summary_fallback"] is False
     await db.dispose()
+
+
+async def test_failed_blocks_are_negative_cached() -> None:
+    """块摘要失败进负缓存：下一轮不重试，不每轮付满摘要超时。"""
+    scheduler = _FakeScheduler(mode="fail")
+    service = _service(scheduler, trim_summary_model="fast")
+    await service._budget_history(_request(), request_id="r1")
+    calls_after_first = len(scheduler.calls)
+    assert calls_after_first >= 1
+    stats = await service._budget_history(_request(), request_id="r2")
+    assert len(scheduler.calls) == calls_after_first
+    assert stats.fallback is True
+    assert stats.summary_ms < 1000
