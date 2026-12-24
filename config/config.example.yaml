@@ -136,7 +136,7 @@ retry:
   # 对「同一把 Key」的重试次数（指数退避 + 抖动）
   max_retries_per_credential: 2
   # 同一个部署最多尝试几把兄弟 Key
-  max_credentials_per_deployment: 3
+  max_credentials_per_deployment: 5  # 2026-12-24 现役: 3->5
   # 故障转移深度：总共最多尝试几个模型/部署
   max_deployments: 3
   # 一次客户端请求的绝对尝试次数上限。2026-12-24 实测调优：现役 12
@@ -176,7 +176,7 @@ cooldown:
   # 分钟级 429：首次冷却基数，按连续限流次数 × multiplier 递增
   rate_limit_base: ${ZKAI_RATE_LIMIT_BASE:-60}
   rate_limit_multiplier: 2.0
-  rate_limit_max: ${ZKAI_RATE_LIMIT_MAX:-900}
+  rate_limit_max: ${ZKAI_RATE_LIMIT_MAX:-300}
   # 限流阶梯衰减窗口（秒）：距上次 429 超过此时长视为新一波，阶梯从头算起。
   # 冷却到期恢复时阶梯也会清零——刑满释放即无罪，持续限流仍会在窗口内重新爬梯。
   rate_limit_decay: ${ZKAI_RATE_LIMIT_DECAY:-1800}
