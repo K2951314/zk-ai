@@ -278,6 +278,9 @@ models:
 #
 # strategy: capability | priority | cost | speed | round_robin | weighted
 #           （能力评分 / 优先级 / 便宜优先 / 快优先 / 轮询 / 加权）
+# 注意：capability/speed 用的是静态能力打分，不是实测延迟。2026-12-24
+# 实测打分最高的渠道实际慢 20 倍（16-36s vs 0.66s），现役 ds/zk-auto
+# 已改 priority 并按实测延迟排 targets；改顺序前先探针测每条腿。
 # requires: 硬门槛，如 {vision: 1} 表示「必须能看图」，不满足的模型直接淘汰
 # weights : 该别名专属的打分权重（覆盖系统按请求推断出的权重）
 # ===========================================================================

@@ -50,9 +50,12 @@ providers:
     enabled: ${ZKAI_OPENAI_ENABLED:-true}
     # 单次请求超时（秒）
     timeout: 120
-    # first_byte_timeout: 120  # 流式首包超时（秒，0=关）：冷 prefill 长尾供应商用，超时换腿
-    # 适配器自身的重试次数（网关层面的重试在 retry 段配置）
-    max_retries: 2
+    # 流式首包超时（秒，0=关）：冷 prefill 长尾供应商用，超时换腿。
+    # 2026-12-24 现役 sensenova/modelscope 设 90，AMD 设 120。
+    first_byte_timeout: 90
+    # 连接级重试次数（httpx transport）。2026-12-24 现役改 0：挂起不是
+    # 死 socket，重拨只会翻倍墙钟；判死与换腿交给调度器（retry 段）。
+    max_retries: 0
     credentials:
       - id: openai-01
         env: ${OPENAI_KEY_01_ENV:-OPENAI_KEY_01}
