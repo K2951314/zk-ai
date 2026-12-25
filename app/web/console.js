@@ -2125,7 +2125,7 @@ async function openMarketModal(presetPid) {
           <span class="small muted" id="mk-count"></span>
         </div>
         <div id="mk-vnote" class="pill amber" style="display:none;margin-bottom:8px"></div>
-        <div class="tablewrap" style="max-height:55vh"><table>
+        <div class="tablewrap" style="max-height:70vh"><table>
           <thead><tr><th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">可调用</th><th scope="col">上下文</th><th scope="col">说明</th><th scope="col">牌价 $/Mtok</th></tr></thead>
           <tbody id="mk-rows"></tbody>
         </table></div>`;
@@ -2889,6 +2889,8 @@ document.addEventListener("keydown", e => {
 });
 /* 点遮罩空白处关闭弹窗（点在卡片内部不触发） */
 MODAL_IDS.forEach(id => {
+  // 模型市场不点遮罩关闭：表格操作多，误点外面就丢搜索/验证状态（2026-12-25）
+  if (id === "#market-modal") return;
   const el = $(id);
   if (el) el.addEventListener("click", e => { if (e.target === el) closeModal(id); });
 });
