@@ -119,6 +119,12 @@ class Database:
             "trim_summary_fallback",
             "ALTER TABLE requests ADD COLUMN trim_summary_fallback BOOLEAN DEFAULT 0",
         ),
+        # 2026-12-25：请求记录显示思考强度（客户端请求值，见 RequestRecord）。
+        (
+            "requests",
+            "reasoning_effort",
+            "ALTER TABLE requests ADD COLUMN reasoning_effort VARCHAR(32)",
+        ),
     )
 
     async def init(self) -> None:

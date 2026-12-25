@@ -1241,6 +1241,7 @@ async function loadRequests(keepFilters) {
       <td class="muted">${ago(r.started_at)}<div class="small muted">${fmtTime(r.started_at)}</div></td>
       <td>${esc(r.requested_model)}</td>
       <td class="muted">${esc(r.resolved_model || "-")}</td>
+      <td>${esc(r.reasoning_effort || "-")}</td>
       <td>${esc(r.alias || "-")}</td>
       <td>${esc(r.provider || "-")}<span class="muted">/${esc(r.credential_id || "-")}</span></td>
       <td>${r.stream ? "流式" : "普通"}</td>
@@ -1270,9 +1271,9 @@ async function loadRequests(keepFilters) {
       <button id="r-reset">重置</button>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr><th scope="col">时间</th><th scope="col">请求模型</th><th scope="col">实际模型</th><th scope="col">别名</th><th scope="col">供应商/凭据</th>
+      <thead><tr><th scope="col">时间</th><th scope="col">请求模型</th><th scope="col">实际模型</th><th scope="col">思考</th><th scope="col">别名</th><th scope="col">供应商/凭据</th>
       <th scope="col">模式</th><th scope="col">状态</th><th scope="col">HTTP</th><th scope="col">错误</th><th scope="col">尝试</th><th scope="col">延迟</th><th scope="col">Tokens</th><th scope="col">成本</th></tr></thead>
-      <tbody class="clickable">${rows || '<tr><td colspan="13" class="muted">无匹配记录</td></tr>'}</tbody>
+      <tbody class="clickable">${rows || '<tr><td colspan="14" class="muted">无匹配记录</td></tr>'}</tbody>
     </table></div>
     <div class="toolbar" style="margin-top:10px">
       <button id="r-prev" ${state.req.offset <= 0 ? "disabled" : ""}>← 上一页</button>
@@ -1325,6 +1326,7 @@ async function openDrawer(requestId) {
         <dt>请求 ID</dt><dd>${esc(r.id || requestId)}</dd>
         <dt>请求模型</dt><dd>${esc(r.requested_model || "-")}${r.alias ? `（别名 ${esc(r.alias)}）` : ""}</dd>
         <dt>实际模型</dt><dd>${esc(r.resolved_model || "-")}</dd>
+        <dt>思考强度</dt><dd>${esc(r.reasoning_effort || "-（未指定，走默认档）")}</dd>
         <dt>落点</dt><dd>${esc(r.provider || "-")} / ${esc(r.deployment_id || "-")} / ${esc(r.credential_id || "-")}</dd>
         <dt>状态</dt><dd>${pill(r.status)} ${r.http_status ?? ""} ${r.error_type ? "· " + esc(zhType(r.error_type)) : ""}</dd>
         <dt>流式 / 尝试</dt><dd>${r.stream ? "流式" : "普通"} · ${r.attempt_count ?? 0} 次${r.fallback_used ? " · 有故障转移" : ""}</dd>

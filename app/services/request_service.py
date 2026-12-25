@@ -101,6 +101,33 @@ class TrimStats:
     fallback: bool = False
 
 
+def _requested_reasoning_effort(request: ChatCompletionRequest) -> str | None:
+    """客户端请求的思考强度，归一口径与 providers/base.build_payload 一致。
+
+    优先级：显式 ``reasoning_effort`` > Responses 风格 ``reasoning.effort``
+    > ``thinking``/``enable_thinking`` 关闭开关（→ ``"none"``）。Anthropic
+    路径在 to_chat_request 已把档位写进 extra 的 reasoning_effort，这里
+    天然覆盖。None = 客户端没指定（部署/上游默认档，不冒充记录）。
+    """
+    extra = request.extra_params()
+    value = extra.get("reasoning_effort")
+    if not (isinstance(value, str) and value.strip()):
+        reasoning = extra.get("reasoning")
+        value = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower()[:32]
+    thinking = extra.get("thinking")
+    enable_thinking = extra.get("enable_thinking")
+    off = {"false", "0", "no", "off", "disabled", "none"}
+    def _is_off(v: Any) -> bool:
+        return v is False or (isinstance(v, str) and v.strip().lower() in off)
+    if (isinstance(thinking, dict)
+            and str(thinking.get("type") or "").strip().lower() == "disabled") \
+            or _is_off(thinking) or _is_off(enable_thinking):
+        return "none"
+    return None
+
+
 def _trim_kwargs(stats: TrimStats) -> dict[str, Any]:
     """TrimStats → ``RequestRepository.finish`` 的裁剪可观测参数。"""
     return {
@@ -863,6 +890,7 @@ class RequestService:
                 request_id=request_id,
                 requested_model=request.model,
                 stream=bool(request.stream),
+                reasoning_effort=_requested_reasoning_effort(request),
                 client_ip=client_ip,
                 user_agent=user_agent,
             ),
