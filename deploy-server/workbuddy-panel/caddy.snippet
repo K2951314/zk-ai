@@ -1,0 +1,11 @@
+# 加入站点块（https://<host> { ... }）内，caddy reload 生效
+# panel 前端用绝对路径 /panel/api/...，所以入口必须是 /panel/，不能只挂子路径
+redir /wbpanel /panel/ 308
+redir /wbpanel/ /panel/ 308
+handle /panel/* {
+    reverse_proxy 127.0.0.1:7863
+}
+handle /wbpanel/* {
+    uri strip_prefix /wbpanel
+    reverse_proxy 127.0.0.1:7863
+}
