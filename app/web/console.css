@@ -496,6 +496,9 @@
   .modal-mask.show { display: flex; }
   .modal-mask .card { width: min(780px, 94vw); box-shadow: var(--shadow-lg); }
   .modal-mask .card.wide { width: min(980px, 96vw); }
+  /* 模型市场表格列多：近全屏宽，内容不截断（2026-12-25 用户反馈） */
+  #market-modal { padding: 16px 10px; }
+  #market-modal .card.wide { width: min(1440px, 98vw); }
   .modal-mask h3 {
     font-size: var(--fs-15); margin-bottom: 4px; display: flex; align-items: center; gap: 8px;
   }
