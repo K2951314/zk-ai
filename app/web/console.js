@@ -2046,7 +2046,9 @@ async function openMarketModal(presetPid) {
                       ? '<span class="chip" title="来自模型社区官方资料页">官方</span>'
                       : '<span class="chip muted" title="官方未公开，按模型名经验预估">预估</span>'))}</td>
           <td class="small muted">${esc(x.preset.description)}${x.docs_checked_at ? `<span class="sub" style="display:block">核对于 ${esc(x.docs_checked_at)}</span>` : ""}</td>
-          <td class="small">${x.preset.input_price
+          <td class="small">${x.credits ? (String(x.credits).includes("0.00")
+              ? '<span class="pill healthy" title="WorkBuddy 积分倍率 x0.00：免费档（额度耗尽后可能转扣积分）">免费 x0.00</span> '
+              : `<span class="pill amber" title="WorkBuddy 积分倍率：收费">积分 ${esc(String(x.credits))}</span> `) : ""}${x.preset.input_price
             ? ("$" + x.preset.input_price + "/" + x.preset.output_price
                 + (x.preset.price_source === "reference"
                     ? ' <span class="chip muted" title="第三方渠道挂牌价，非供应商结算价">参考</span>'
@@ -2072,7 +2074,8 @@ async function openMarketModal(presetPid) {
           const providerId = $("#mk-provider").value;
           openModelModal(null, { _from_market: true,
             id: x.suggested_model_id,
-            display_name: p.display_name,
+            display_name: x.credits && !String(p.display_name).includes(String(x.credits))
+              ? `${p.display_name} (${x.credits})` : p.display_name,
             owned_by: providerId,
             description: p.description,
             enabled: true,

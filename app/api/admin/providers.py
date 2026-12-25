@@ -725,6 +725,9 @@ async def provider_models(
 
         entry: dict[str, Any] = {
             "upstream_model": upstream,
+            # WorkBuddy panel 目录带积分倍率（x0.00=免费）；透传给市场页展示，
+            # 否则运营者无法判断免费/收费。其他供应商无此字段为 None。
+            "credits": catalogue[upstream].get("credits"),
             # True = 上游目录里没有，是运营者手填后补进来的（前端标「手填」）。
             "manual": upstream in manual_set,
             # True = 本项目真发过请求验证可用（落盘快照），比目录更可信。
