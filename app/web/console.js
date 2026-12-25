@@ -1250,6 +1250,7 @@ async function loadRequests(keepFilters) {
       <td class="muted ell" style="max-width:170px" title="${esc(r.error_type || "")}">${esc(r.error_type ? zhType(r.error_type) : "-")}</td>
       <td>${r.attempt_count}${r.fallback_used ? " ↪" : ""}</td>
       <td>${r.latency_ms ? Math.round(r.latency_ms) + "ms" : "-"}</td>
+      <td>${r.latency_ms && r.output_tokens ? Math.round(r.output_tokens / (r.latency_ms / 1000)) + " tok/s" : "-"}</td>
       <td>${fmtK(r.total_tokens)}</td>
       <td>${r.total_tokens ? fmtCost(r.cost_usd) : "-"}</td>
     </tr>`).join("");
@@ -1272,8 +1273,8 @@ async function loadRequests(keepFilters) {
     </div>
     <div class="tablewrap"><table>
       <thead><tr><th scope="col">时间</th><th scope="col">请求模型</th><th scope="col">实际模型</th><th scope="col">思考</th><th scope="col">别名</th><th scope="col">供应商/凭据</th>
-      <th scope="col">模式</th><th scope="col">状态</th><th scope="col">HTTP</th><th scope="col">错误</th><th scope="col">尝试</th><th scope="col">延迟</th><th scope="col">Tokens</th><th scope="col">成本</th></tr></thead>
-      <tbody class="clickable">${rows || '<tr><td colspan="14" class="muted">无匹配记录</td></tr>'}</tbody>
+      <th scope="col">模式</th><th scope="col">状态</th><th scope="col">HTTP</th><th scope="col">错误</th><th scope="col">尝试</th><th scope="col">延迟</th><th scope="col" title="输出 token / 总延迟（含思考与首字节等待）">速率</th><th scope="col">Tokens</th><th scope="col">成本</th></tr></thead>
+      <tbody class="clickable">${rows || '<tr><td colspan="15" class="muted">无匹配记录</td></tr>'}</tbody>
     </table></div>
     <div class="toolbar" style="margin-top:10px">
       <button id="r-prev" ${state.req.offset <= 0 ? "disabled" : ""}>← 上一页</button>
