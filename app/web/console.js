@@ -1242,17 +1242,17 @@ async function loadRequests(keepFilters) {
       <td>${esc(r.requested_model)}</td>
       <td class="muted">${esc(r.resolved_model || "-")}</td>
       <td>${esc(r.reasoning_effort || "-")}</td>
-      <td>${esc(r.alias || "-")}</td>
-      <td>${esc(r.provider || "-")}<span class="muted">/${esc(r.credential_id || "-")}</span></td>
-      <td>${r.stream ? "流式" : "普通"}</td>
       <td>${pill(r.status)}</td>
-      <td>${r.http_status ?? "-"}</td>
-      <td class="muted ell" style="max-width:170px" title="${esc(r.error_type || "")}">${esc(r.error_type ? zhType(r.error_type) : "-")}</td>
-      <td>${r.attempt_count}${r.fallback_used ? " ↪" : ""}</td>
-      <td>${r.latency_ms ? Math.round(r.latency_ms) + "ms" : "-"}</td>
       <td>${r.latency_ms && r.output_tokens ? Math.round(r.output_tokens / (r.latency_ms / 1000)) + " tok/s" : "-"}</td>
+      <td>${r.latency_ms ? Math.round(r.latency_ms) + "ms" : "-"}</td>
       <td>${fmtK(r.total_tokens)}</td>
+      <td>${esc(r.provider || "-")}<span class="muted">/${esc(r.credential_id || "-")}</span></td>
+      <td>${esc(r.alias || "-")}</td>
       <td>${r.total_tokens ? fmtCost(r.cost_usd) : "-"}</td>
+      <td>${r.stream ? "流式" : "普通"}</td>
+      <td>${r.http_status ?? "-"}</td>
+      <td>${r.attempt_count}${r.fallback_used ? " ↪" : ""}</td>
+      <td class="muted ell" style="max-width:170px" title="${esc(r.error_type || "")}">${esc(r.error_type ? zhType(r.error_type) : "-")}</td>
     </tr>`).join("");
   const page = Math.floor(state.req.offset / state.req.size) + 1;
   const pages = Math.max(1, Math.ceil(resp.total / state.req.size));
@@ -1272,8 +1272,8 @@ async function loadRequests(keepFilters) {
       <button id="r-reset">重置</button>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr><th scope="col">时间</th><th scope="col">请求模型</th><th scope="col">实际模型</th><th scope="col">思考</th><th scope="col">别名</th><th scope="col">供应商/凭据</th>
-      <th scope="col">模式</th><th scope="col">状态</th><th scope="col">HTTP</th><th scope="col">错误</th><th scope="col">尝试</th><th scope="col">延迟</th><th scope="col" title="输出 token / 总延迟（含思考与首字节等待）">速率</th><th scope="col">Tokens</th><th scope="col">成本</th></tr></thead>
+      <thead><tr><th scope="col">时间</th><th scope="col">请求模型</th><th scope="col">实际模型</th><th scope="col">思考</th><th scope="col">状态</th><th scope="col" title="输出 token / 总延迟（含思考与首字节等待）">速率</th>
+      <th scope="col">延迟</th><th scope="col">Tokens</th><th scope="col">供应商/凭据</th><th scope="col">别名</th><th scope="col">成本</th><th scope="col">模式</th><th scope="col">HTTP</th><th scope="col">尝试</th><th scope="col">错误</th></tr></thead>
       <tbody class="clickable">${rows || '<tr><td colspan="15" class="muted">无匹配记录</td></tr>'}</tbody>
     </table></div>
     <div class="toolbar" style="margin-top:10px">
