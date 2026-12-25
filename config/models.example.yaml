@@ -407,6 +407,13 @@ models:
         priority: 100
         max_output_tokens: 16384
 
+
+  # 收费模型（2026-12-25 全接，41 个）：wb- + 上游真实名，如 wb-glm-5.3 (x0.69)、
+  # wb-gpt-6-astra (x6.67)。清单随上游变化，不在模板逐个写死；生成方式：
+  # 读 panel GET /v1/models，对带 credits 字段的 global: 模型按上面免费块同构插入。
+  # 注意：API 通道无扣费确认提示，免费额度耗尽后上游或扣积分（usage.credit>0）
+  # 或 402 硬冷却至次日 04:00；panel pool.credit_floor=100 保底。
+
 aliases:
   - name: zk-auto
     description: 默认入口：均衡型，由能力路由按每次请求的内容选模型
