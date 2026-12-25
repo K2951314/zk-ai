@@ -323,6 +323,90 @@ models:
   #   capability - 按能力分排序，targets 只是兜底链（不决定首选）
   #   priority   - targets[0] 就是首选，按顺序往后兜
   #   pin_first: true - capability 下把 targets[0] 硬钉为首选（其余仍按能力分排）
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-deepseek-v4.1-flash
+    display_name: WB DeepSeek-V4.1-Flash (free)
+    owned_by: workbuddy
+    context_window: 1000000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-deepseek-v4.1-flash-workbuddy
+        provider_id: workbuddy
+        model: global:deepseek-v4.1-flash
+        priority: 100
+        max_output_tokens: 16384
+
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-kimi-k3.2-flash
+    display_name: WB Kimi-K3.2-Flash (free)
+    owned_by: workbuddy
+    context_window: 1000000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-kimi-k3.2-flash-workbuddy
+        provider_id: workbuddy
+        model: global:kimi-k3.2-flash
+        priority: 100
+        max_output_tokens: 16384
+
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-hy4.1-flash
+    display_name: WB Hy4.1-Flash (free)
+    owned_by: workbuddy
+    context_window: 960000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-hy4.1-flash-workbuddy
+        provider_id: workbuddy
+        model: global:hy4.1-flash
+        priority: 100
+        max_output_tokens: 16384
+
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-hy4flash-free
+    display_name: WB Hy4flash-free (free)
+    owned_by: workbuddy
+    context_window: 960000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-hy4flash-free-workbuddy
+        provider_id: workbuddy
+        model: global:hy4flash-free
+        priority: 100
+        max_output_tokens: 16384
+
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-hy3
+    display_name: WB Hy3 (free)
+    owned_by: workbuddy
+    context_window: 192000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-hy3-workbuddy
+        provider_id: workbuddy
+        model: global:hy3
+        priority: 100
+        max_output_tokens: 16384
+
+
+  # WorkBuddy 国际版免费模型（x0.00 积分，panel 旁路，2026-12-25）——点名调用，不进别名链
+  - id: wb-quick-answer
+    display_name: WB Quick-Answer (free)
+    owned_by: workbuddy
+    context_window: 200000
+    capabilities: {coding: 9.0, reasoning: 9.0, tool_use: 8.5, vision: 0.0, long_context: 9.0, structured_output: 8.5, speed: 9.0, cost: 10.0}
+    deployments:
+      - id: wb-quick-answer-workbuddy
+        provider_id: workbuddy
+        model: global:quick-answer
+        priority: 100
+        max_output_tokens: 16384
+
 aliases:
   - name: zk-auto
     description: 默认入口：均衡型，由能力路由按每次请求的内容选模型
