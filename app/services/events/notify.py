@@ -214,11 +214,7 @@ def build_card(event: dict[str, Any], *, console_base: str = "") -> dict[str, An
             }
         )
     if console_base:
-        # 交活时带了 session_id 就深链进对应会话（agent.html 早就支持
-        # ?session=，以前通知侧从来不拼——点开是空的还得自己找）。
-        target = f"{console_base}/ui/agent"
-        if event.get("session_id"):
-            target += f"?session={event['session_id']}"
+        target = f"{console_base}/ui/events"
         actions.append(
             {
                 "tag": "button",

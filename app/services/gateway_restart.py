@@ -1,6 +1,6 @@
 """网关一键重启：systemd / 托盘，按部署形态二选一。
 
-与消耗器重启（``burner_service.restart``）同一套判据，目标换成 ``zkai`` 网关：
+目标是 ``zkai`` 网关：
   服务器 systemd：走 polkit（bare systemctl，**不碰 sudo**——服务进程带
     NoNewPrivileges，sudo 是 setuid 必被拦）。网关重启自己时用延迟 + 分离
     进程，先把 HTTP 响应还回去再 SIGTERM。
@@ -8,7 +8,7 @@
     kill 子进程再 spawn——网关自己不能重启自己。
   都检测不到：返回 manual 模式 + 可抄的命令，界面原样展示。
 
-polkit 规则见 ``deploy-server/50-zkai.rules``（覆盖 zkai + zkai-burner）。
+polkit 规则见 ``deploy-server/50-zkai.rules``（覆盖 zkai）。
 """
 
 from __future__ import annotations

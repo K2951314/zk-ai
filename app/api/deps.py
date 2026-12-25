@@ -78,7 +78,7 @@ async def require_admin_query(
     """Admin auth that additionally accepts ``?token=`` (SSE endpoints only).
 
     ``EventSource`` 无法携带自定义 header，SSE 端点曾经因此把鉴权整个去掉
-    （2026-11-08 审查 P0：/zkadmin/burner/log/* 裸奔）。这里的取舍：令牌进
+    （2026-11-08 审查 P0）。这里的取舍：令牌进
     query 会落在反向代理的访问日志里，网关自身的访问日志只记 path（main.py
     中间件），Caddy/Nginx 若开了 query 日志则由部署方决定。根治方案是
     一次性短票（POST 换 ticket，60s 有效），那属于手机远控 M2 的令牌交接改造。

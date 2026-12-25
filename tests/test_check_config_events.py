@@ -52,27 +52,6 @@ rules:
     )
 
 
-def test_a_rule_with_unknown_role_is_an_error(tmp_path: Path, checker) -> None:
-    check_rules, _ = checker
-    _write_repo(
-        tmp_path,
-        """
-rules:
-  - name: 演示规则
-    when:
-      source: zkai-gateway
-    to: cli-does-not-exist
-""",
-    )
-    errors: list[str] = []
-    warnings: list[str] = []
-    check_rules(tmp_path, errors, warnings)
-    # 本机能读到真实的执行体花名册时，未知角色必须是**错误**（不是警告）：
-    # 这条规则会永远卡在 received，比缺 skill 更硬。
-    assert any("cli-does-not-exist" in e for e in errors), (
-        f"未知执行体角色必须报错，实际 errors={errors}"
-    )
-
 
 def test_a_rule_with_missing_cwd_is_an_error(tmp_path: Path, checker) -> None:
     check_rules, _ = checker

@@ -30,12 +30,10 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   - `docs/模型市场与预设.md`：加模型/预设、模型 ID 与「目录 ≠ 能调」、NVIDIA 权限、
     华为云两套东西。**外部 CLI 的模型清单也在这里**——任何清单都不能当权限用，只有
     `probe_models()` 真发请求算数（`max_tokens=1` 会误杀推理模型）。
-  - `docs/免费档执行体-20261025.md`：CLI 运行形态、审批档、@ 语义、任务信封、续跑。
   - `docs/事件中台.md`：事件流设计、规则字段、状态机与「会写错的细节」。
   - `docs/排查过程详述.md`：已知坑的逐项排除过程、入站断连定位、mixin 搬运、代码体量。
   - `docs/控制台前端约定.md`、`docs/服务器同步.md`：做对应的事时才翻。
-  - `docs/当前状态.md`：**会过时的运营状态**（消耗器停用、额度翻倍、已删供应商）。
-  - `docs/消耗器内部机制.md`：消耗器已停用，内部实现不再每次会话都看。
+  - `docs/当前状态.md`：**会过时的运营状态**（额度翻倍、已删供应商）。
   改完 `config/*.yaml` 跑 `scripts/check_config.py` 做自洽性体检（悬空部署、不可解析
   target、启用了但 0 可用部署、外部改动未 reload）。
 - `config/*.bak-*` 是人工备份，每个文件**只留「最早（基线）+ 最新（可回滚点）」**，
@@ -47,7 +45,6 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   `scripts/` 下的运维脚本输出与 `.cmd` 启动器的失败提示、托盘菜单；
   守卫在 `tests/test_console_zh.py`（前端英文句 + 后端用户可见英文）与
   `tests/test_start_msg.py`（.cmd ASCII 契约 + helper 中文），
-  另有一条 `tests/test_burn_budget.py` 的 argparse 中文断言。
   **新增页面/脚本/提示键时，这些守卫按目录或元组自动覆盖，不要手写清单**——
   历史上三次漏网（`report.html` 页面、export/import 两个 `.cmd`、`scripts/` 整目录）
   全是手写清单漏改导致的。
@@ -66,9 +63,8 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 
 - 网关出站走 **Windows 系统代理**（httpx 默认 trust_env 读注册表代理 127.0.0.1:10808）；
   代理进程没开 → 所有上游 ConnectError。独立脚本调国内 API 应 `trust_env=False` 直连
-  （`scripts/burn_sensenova.py` 已这样做），网关不能一刀切关（NVIDIA 需要代理）
-- 商汤积分池：flash-lite 扣完专属池会**静默**溢出扣通用池（kimi-k3 的积分），
-  API 无任何池信号；消耗器靠按积分记账 + 预算熔断防溢出，勿轻易关预算
+  网关不能一刀切关（NVIDIA 需要代理）
+- 商汤积分池：flash-lite 扣完专属池会**静默**溢出扣通用池（kimi-k3 的积分），API 无任何池信号。
 - 商汤窗口刷新模型默认按滚动记账；控制台显示的每账号「重置时间」可能是固定锚点
   （判定方法见使用手册），确认后用 `--anchors "1=HH:MM;..."` 切固定窗口爆发模式
 - 商汤额度按**账号**算：01+02 同账号，07~09 归属待核对；额度上限见 providers.yaml 注释
@@ -76,7 +72,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   旧结论）：同一时刻账号 04/05 正以并发 16 稳定烧穿，而 03/06/07/08/09 全部 429。
   所以 `cooldown.throttle_scopes` 的 `quota`/`throughput` 默认是 **account** 不是
   provider。曾按「账号间共享」判成 provider，代价实测很重：网关一次 kimi-k3 撞 429
-  （那把 Key 与积分消耗器**共用同一个账号**，见下条）→ 8 把 sensenova 全部停靠 52s，
+  （那把 Key 与另一进程**共用同一个账号**）→ 8 把 sensenova 全部停靠 52s，
   其中 6 个账号本来健康 → 请求被迫去打已经超时死的 nvidia → 客户端十几分钟收不到
   任何字节。**既然后来发现是按账号分，就别再改回 provider**；真看到全供应商一起 429
   再改，并且先确认不是同一个账号的多把 Key。
@@ -109,13 +105,6 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   `context_window: 128000` 是个从未生效的数字）。**不要为了「按次计费所以用大杯
   更划算」去配它**——先验证模型能调通，再看扣费和上下文。魔搭上真正该用的是
   DeepSeek-V4.1-Flash（1 粒/次、1M 窗口、132 tok/s）。
-- **网关和积分消耗器共用同一批商汤 Key**：`config/providers.yaml` 的
-  `sensenova-02` 用的就是 `SENSENOVA_API_KEY_02`，而消耗器 `config/burner.yaml` 的
-  `only:` 列的是 `SENSENOVA_API_KEY_01`~`_09`（2026-10-05 统一改名，原 `_10` 值移到 `_01`）。
-  消耗器满速烧时，网关打这些账号的 kimi-k3 必然
-  撞 tpm/rpm 429。**诊断网关 429 先看消耗器是否在烧**，这不是网关的错。
-  ⚠ **2026-10-27 起消耗器已灰色停用**（`burner.yaml` 的 `disabled: true`），
-  所以现在看到 429 就是**纯 tpm 容量问题**，别再往消耗器上想。停用原因见下条。
 - **模型 ID 与「目录 ≠ 能调」**：探针只能判「这个 ID 能不能调」，判不了「你要的产品
   是哪个 ID」，查资料先看发布日期。`/v1/models` 是目录，不是账号权限——只有
   verify/probe 真发请求算数。核对官方文档修正过三个 id（`deepseek-v4-flash` /
@@ -174,9 +163,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   按 targets 顺序的优先级策略，看起来像「关闭开关没生效」，其实是策略不同。
   与 `pin_first` 的区别：`pin_first` 钉 `targets[0]` 且由控制台热切换托管，
   `front_model` 独立于 targets 顺序，换它不用重排列表。
-- **账本/缓存不许覆盖显式配置**（费率优先级「命令行 > burner.yaml > 账本」，
-  同类坑在 config 热重载上也犯过）。费率数值以 `config/burner.yaml` 为准，
-  细节见 `docs/消耗器内部机制.md` 与 `docs/额度与限流.md`。
+- **账本/缓存不许覆盖显式配置**。细节见 `docs/额度与限流.md`。
 - **`ModelAliasConfig.front_model` 以控制台为准，且会写回 `models.yaml`**：
   `POST /admin/aliases` 走 `_write_alias_file()` 落盘，所以「配置文件里是 A、实际
   生效是 B」通常不是 bug，而是有人在控制台改过。排查前先 `grep front_model= data/gateway.log`
@@ -231,8 +218,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   改写目标从罕见边角（长上下文）变成常规路径（每个工具轮）之后，
   `models.yaml` 里没定义 `zk-long` 就是全量故障。`Router.plan` 传
   `known_aliases` 给 `rewrite_model`，缺目标就回落 `zk-auto` 并打 WARNING。
-  回归测试 `tests/test_agent_auto.py` 的 missing-* 三例（`tests/test_agent.py`
-  的 16 个失败就是这么发现的）。
+  回归测试 `tests/test_agent_auto.py` 的 missing-* 三例。
 - **历史裁剪默认关闭**（`ZKAI_TRIM_HISTORY_TOKENS`，0=关）：删上下文可能改变
   答案，是产品决策不是默认值。开启后 `app/services/history.py` 只删旧轮次，
   system 前言 / 最近若干轮 / 未闭合 tool_call 配对一律保留。
@@ -244,10 +230,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
   根本没读它。现已接 `AsyncHTTPTransport(retries=...)`（**连接级**重试，
   不是读重试——挂起的请求仍旧只能靠上层冷却+换渠道）。注意 `trust_env=True`
   必须显式写，替换默认 transport 正是丢掉 Windows 系统代理的方式。
-- **消耗器已停用**（2026-10-27，见「当前状态」）。它内部的 AIMD 饥饿救济、
-  限流停靠、费率校准优先级等实现细节已拆到 `docs/消耗器内部机制.md`——
-  要重启它或排查积分账本时才翻。**一条老坑仍然有效**：满速烧 flash-lite 时
-  同账号 K3 报 `inference exceeds tpm/rpm limit`，所以即便恢复也要错开使用。
+- **flash-lite 与同账号 K3 共享 tpm/rpm 桶**：满速打 flash-lite 时同账号 K3 报 `inference exceeds tpm/rpm limit`，错开使用。
 - **`retry.max_deployments` 是路由计划硬顶**：按 zk-k3 的 3 部署估成 4，zk-auto 全链
   6 部署时 DeepSeek/Qwen 根本进不了计划，坏渠道烧光 `max_total_attempts` 就整体失败
   （已改 8）。**NVIDIA `max_retries` 会让挂起重试翻倍墙钟**（60s 超时→120s+/次），
@@ -284,52 +267,15 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 - **`~/.codex/config.toml` 归 ChatGPT app 所有，只能外科手术式 patch**
 - **`.env` 的值尾部混进 `\r` → 网关 bind 失败，报错却写成 `getaddrinfo failed`**
 
-## 外部 CLI 执行体：免费档（2026-10-25）
-
-已接 5 个 `delegate_cli` 执行体：`gemini` / `codebuddy` / `qoder`（免费档）、
-`codex` / `claude`（付费档，走网关额度或 CC Switch）。本地配置在
-`config/cli_tools.yaml`（gitignore），模板同步在 `*example.yaml`。
-实测报告：`docs/免费档执行体-20261025.md`。
-
-**规则速记**（具体形态、报错原文与实测数字见 `docs/免费档执行体-20261025.md`）：
-
-- **Windows 上 npm CLI 不能直接 exec**：走 `app/services/agent/cli/launcher.py` 解
-  shim 成 `node + 入口脚本`，**不要退回 `shell=True`**（argv 直传是安全前提）。
-- **`proc.returncode` 要 `await proc.wait()` 之后才可信**，否则成功的委派会被判失败。
-- **审批档映射**：`plan` 在各 CLI 里对应不同档（Gemini 的 plan 不产出正文、Qoder 没有
-  plan 档映射 `dont_ask`）；CodeBuddy/Qoder 的 CLI 登录态与桌面端不共享。
-- **`@` = 执行体直跑，不是聊天**：可多点名串行（`POST /zkadmin/agent/delegations`，
-  最多 10 段）；每段独立选模型/思考/上下文；改 Python 要重启网关，改 yaml 不用。
-- **费用以 CLI 自报的 `total_cost_usd` 为准**，"在 --help 列表里"不等于免费。
-
-### 2026-11-13 委派层对标 Claude Code / Codex 后的九条（都是实测）
-
-规则速览（每条都有变异验证过的回归；完整细节见 `docs/免费档执行体-20261025.md`）：
-①**审批卡展示真正要执行的命令**，预览与执行共用 `delegate.escalated()`；模型发起的
-`delegate_cli` 一律不提权（`bypass` 只是任务空间内不弹卡，不是关外部沙箱）。②任务
-信封交代「在哪 / 交什么 / 能不能问」。③段间交接只注入上一段结论（截 2000 字）。
-④截断一律保尾，失败详情 stderr 在前 + 退出码。⑤超时/取消用 `TIMEOUT`/`CANCELLED`，
-不归 FAILED。⑥`idle_timeout` 逐执行体配置（默认 0；只有 codearts 配 180）。⑦claude
-走 `--output-format json`，`session_ref` 落 `handoff_session`。⑧预算闸
-`daily_calls`/`daily_cost_usd` 事前拦，成本只累加自报的行。⑨免打扰按「工具:角色」记；
-三条派单路径都列 `outputs/`。
-
-
-
 ## 事件中台（2026-11-02，自动化调度）
 
-给已有 Agent 执行层装「点火器」：**让任务起点从人身上移开**。完整设计见
+**让任务起点从人身上移开**。完整设计见
 `docs/事件中台.md`，这里只留会踩的规则。
 
 - 三层各管各的，别混：
   **事件规则只决定 `to: 角色`**（`config/events.yaml`）→
-  **角色决定 CLI/模型/成本档**（`config/cli_tools.yaml`）→
   **模型决定供应商/Key/失败转移**（`config/models.yaml` + 路由层）。
   想换模型改第二层一行，别去动事件规则。
-- **`enabled: true` ≠ 装了**（2026-11-02 实测）：`cli_tools.yaml` 里 `claude` 标着启用，
-  但本机根本没有 `claude` 命令 → 注册表把 `cli-claude` 角色整个忽略，
-  规则派过去就是每单必失败。所以事件规则默认写 `cli-skill`（codex，自带 skills）。
-  **改规则里的 `to` 之前，先看 `agent_worker.py` 启动日志打印的「可用角色」那一行。**
 - **去重键必须是语义键**（source+type+object+指纹），不是消息 id：
   来源侧网络抖一下会重发、同事补一句话又是一条。按消息 id 去重等于没去重。
 - **未命中规则的事件也落库**（`state=dropped`）。不落库的话
@@ -345,7 +291,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 - 审批推送走**飞书群自定义机器人 webhook**（`${FEISHU_WEBHOOK}` 在 `.env`），
   卡片按钮只跳控制台、不带回调 —— 自建应用 + 卡片回调是第二阶段的事。
 - 入口：控制台侧栏「事件流」（内置视图，独立路由 `/ui/events` 仍可用）、`scripts/event_watch.py`（采信号）、
-  `scripts/agent_worker.py`（接单）。`ZKAI_EVENTS_ENABLED=false` 整体下线。
+  外部 worker（接单）。`ZKAI_EVENTS_ENABLED=false` 整体下线。
 
 ### 复查与借鉴补的硬规矩（2026-11-03 / 11-04，实测）
 
@@ -354,7 +300,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 - **`.env` 不会自动进进程环境**：脚本必须先 `load_app_config()` 再取
   `ZKAI_ADMIN_TOKEN`，否则 401 静默拒（`/health` 不需要令牌，极易误判）。
 - **`parallel` 是假并行**：worker 单循环串行，要真并行就多开进程（claim 原子安全）。
-- **事件规则必须机器校验**：`check_config.py` 查 skill / `to` / `cwd` / 事件类型
+- **事件规则必须机器校验**：`check_config.py` 查 skill / `cwd` / 事件类型
   有没有产出方，改完必跑。
 - **`complete()` 幂等**；回执标记只有一处定义 `RECEIPT_MARKER`；`hops` 只从
   `parent_id` 推导，去重键必须带 `parent_id|hops`；**DateTime 列必须存 UTC**。
@@ -427,7 +373,7 @@ FastAPI + httpx + SQLAlchemy 2.x + pydantic-settings；Python ≥ 3.12；uv。
 
 ## 华为云两套东西：码道 CLI（可用）vs MaaS provider（已删）
 
-码道 CLI 走 **AK/SK**（`CODEARTS_CLI_AK/SK`，现役 `cli-codearts`，实测可用）；
+码道 CLI 走 **AK/SK**（`CODEARTS_CLI_AK/SK`，实测可用）；
 MaaS provider 走 `HW_API_KEY_01`（OpenAI 兼容），推理 **403**，2026-11-14 已从服务器
 删除（欠费）。**别把两者混成一个**。AK/SK 只在 `load_app_config()` 之后进
 `os.environ`，独立脚本先加载配置再取凭据。删 HW 时 `ds` 别名自动收敛成
@@ -435,33 +381,25 @@ MaaS provider 走 `HW_API_KEY_01`（OpenAI 兼容），推理 **403**，2026-11-
 
 ## 代码体量与开发流程（2026-11-14）
 
-- `agent/service.py` 已拆成 6 文件（门面 + 四个 mixin + common）：**加方法按职责进
-  对应 mixin，别堆回门面**；mixin 用 `if TYPE_CHECKING:` 写类级注解给 mypy 看。
-- **burner 配置键单一来源 `config/burner_keys.json`**，加新键只改 JSON
-  （`test_burner_key_single_source.py` 三向比对）。
 - **迭代期用 `scripts/quick_test.py` 挑测试，提交前必须跑全量**；横切文件与未登记
   路径强制回落全量。它不是门禁替代品。细节见 `docs/排查过程详述.md`。
 - `AGENTS.md` 65,536 字节预算由 `test_doc_scale.py` 守着（余量 < 2KB 就红）；
   撞墙时「结论上提、过程下沉」，不删规则。
-- 消耗器代码保留不删（停用时零运行开销，随时可能恢复）。
 
-## 流式耗时与委派续跑（2026-11-13）
+## 流式耗时
 
 - `requests.stream_duration_ms`（整条流墙钟）≠ `latency_ms`（首块延迟，别改语义）；
   `client_disconnected` 的 `latency_ms=0.0` 是「没拿到首块」。
-- 委派续跑：`session_ref` 落 `state.json`，**同任务空间 + 同执行体**才复用；目前只有
-  claude 实测可 `--resume`，其余旗标未实测默认 `[]`——**别凭文档瞎拼**。详见
-  `docs/免费档执行体-20261025.md`「委派续跑」。
 - **轮换上限 3 vs 9 是两地有意不同**（本地让渡、服务器账号多），`check_config` 只报
   可疑关系，不评判取值。
 
 ## 当前状态
 
-运营状态与会过时的事实见 `docs/当前状态.md`（消耗器停用、额度翻倍三处同步、
+运营状态与会过时的事实见 `docs/当前状态.md`（额度翻倍三处同步、
 Flash-Lite 404、`.env` 与迁移包纪律、11-26 多供应商池进展）。
 
 - **战略：别再往 `/v1/*` 层加编排**（四段编排让 Codex 周成本 ×5）；要高质量产出走
-  `/ui/agent` 任务台，真正管 token 的是客户端侧（适时开新会话）。
+  外部 agent 客户端，真正管 token 的是客户端侧（适时开新会话）。
 - **`.env` 是运营配置不是测试夹具**：绝不用 `read_text()` 读写它（CRLF 会被悄悄
   归一），要么全程字节，要么 `open(..., newline="")`。门禁跑不了就停下来问，
   别为了跑测试改它。`malformed_env_names()` 返回空才算健康。

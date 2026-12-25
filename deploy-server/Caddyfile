@@ -71,7 +71,7 @@ https://120.53.28.29 {
 	#
 	# 分三类，各自独立鉴权，互不影响：
 	#
-	#   A. /ui /*、/ui/report/*、/ui/agent/*
+	#   A. /ui /*、/ui/report/*、/ui/events/*
 	#      控制台 HTML 外壳。外壳零数据（每个值都由 /admin/* 现取），
 	#      所以不校验 token —— 否则浏览器首次打开时没有任何请求能带上
 	#      token，页面会白屏。登录后位置就是 /ui，页面只在这里做展示。
@@ -171,8 +171,7 @@ https://120.53.28.29 {
 	# JS fetch()/XHR 是 cors（同源）或 no-cors。curl 请求两个头都不带，
 	# 归到 navigate 分支，对运维排查友好（看到的是智能询价的页面而不是 401）。
 	handle /admin/* {
-		# flush_interval -1 每个分支都要有：/admin/burner/log/stream 是 SSE
-		# （消耗器实时日志），漏一个分支，那条认证路径下的 SSE 就会被 Caddy
+		# flush_interval -1 每个分支都要有，漏一个分支 SSE 就会被 Caddy
 		# 缓冲成一次性返回，「实时」变成「日志滚完才给你」。
 		@zk_console_bearer header Authorization "Bearer {$ZKAI_ADMIN_TOKEN_PUBLIC}"
 		@zk_console_xadm header X-Admin-Token "{$ZKAI_ADMIN_TOKEN_PUBLIC}"

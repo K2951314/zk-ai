@@ -15,8 +15,6 @@ from sqlalchemy import CursorResult, case, delete, func, select, update
 from app.core.logging import get_logger
 from app.database.db import Database
 from app.database.models import (
-    AgentMessage,
-    AgentSession,
     Credential,
     Deployment,
     EventRecord,
@@ -46,8 +44,6 @@ def iso_utc(value: dt.datetime | None) -> str | None:
 
 
 __all__ = [
-    "AgentMessage",
-    "AgentSession",
     "Any",
     "AttemptOutcome",
     "Credential",

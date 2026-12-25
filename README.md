@@ -58,7 +58,6 @@
 - [11. 错误分类决策矩阵](#11-错误分类决策矩阵)
 - [12. 重试、退避与故障转移](#12-重试退避与故障转移)
 - [13. API 参考](#13-api-参考)
-- [13.3 ZK-Agent 任务台（/ui/agent）](#133-zk-agent-任务台uiagent)
 - [14. 流式输出](#14-流式输出)
 - [15. 健康检查](#15-健康检查)
 - [16. 数据库](#16-数据库)
@@ -80,14 +79,12 @@
 | **Key Pool** | 显式状态机 `HEALTHY / COOLDOWN / UNHEALTHY / DISABLED`，5 种轮换策略，`threading.RLock` 保证选择原子性。 |
 | **错误分类驱动** | 26 种错误原因 → `retryable / switch_credential / switch_provider / cooldown`。400/413 **绝不**轮换 Key；401 → UNHEALTHY；429 → 分钟限流指数冷却 / 额度耗尽长休；529 → deployment 冷却 + 故障转移。 |
 | **Web 控制台** | 浏览器打开 `http://127.0.0.1:8317/ui`：总览 / 凭据池（冷却倒计时+一键解禁）/ 请求日志筛选+attempt 明细 / 用量统计 / 路由预览。同源零外部依赖（CSS/JS 拆为 `/ui/console.*` 由网关提供），数据走鉴权的 `/admin/*`。 |
-| **ZK-Agent 任务台** | `http://127.0.0.1:8317/ui/agent`：浏览器里的批量任务跑批器——思考→调工具（读/搜/写文件、跑命令）循环，写与执行按权限档走（默认档界内写文件免批、命令仍批准），路径锁在工作区，并发熔断（见 §13.3）。 |
 | **有界重试** | 指数退避 + 抖动，`max_total_attempts` 是硬顶，结构上不可能死循环。 |
 | **可解释路由** | 8 个能力维度加权打分 + 硬门槛，每个响应都带 `zk_ai.routing_reason` 与逐维度得分。 |
 | **别名热更新** | `POST /admin/aliases` 运行时改线，客户端零感知。 |
 | **流式** | 纯 `data:` + `data: [DONE]`，OpenAI SDK 直接可用；路由元数据走 SSE **注释行**，不污染 chunk 流。 |
 | **零秘密泄漏** | Key 只从环境变量解析；日志、数据库、admin API 一律脱敏。 |
 | **可审计** | SQLite/SQLAlchemy 2.x 落库：requests、request_attempts、usage_records、health_checks。 |
-| **积分消耗器**（2026-10-27 起**已停用**） | `scripts/burn_sensenova.py` 后台常驻烧商汤 flash-lite 专属池积分（曾按 1:1 折算成 kimi-k3 可用积分）；积分池感知预算熔断，绝不溢出扣到通用池。**商汤 2026-10-27 下线消费返赠后前提消失**，已设 `config/burner.yaml` 的 `disabled: true` 灰色停用——配置与控制台「🔥 积分消耗器」页都保留，恢复只需改回 `false`（先核实返赠是否回来）。内部机制见 `docs/消耗器内部机制.md`。 |
 
 ---
 
@@ -344,15 +341,8 @@ config.toml」整块隐藏**（那是服务器的文件系统，不是打开控�
 - **`-TimeoutSec 420`**（PowerShell）：网关单次上游最坏 300s，且同一请求内会沿
   候选链重试；默认 100s 的客户端会把一次还在正常跑的慢请求自己掐断。
 - **`/health` 暴露 `deploy` 块**（`is_remote` / `public_base_url` / `client_base_url` /
-  `burner_log_path` / `burner_state_path` / `config_dir`），控制台状态行与接入面板
+  `config_dir`），控制台状态行与接入面板
   都按它分流——单一事实来源，不在两处各判一次。
-- **消耗器日志走 `/admin/burner/log/stream`（SSE）**：Caddy 的 `/admin/*` 四个
-  认证分支都已配 `flush_interval -1`，漏一个该路径下的 SSE 就会被缓冲成一次性
-  返回。EventSource 断了指数退避重连，两次不成自动降级成 2 秒轮询 tail。
-- **账号核对与费率校准**：控制台「🔥 积分消耗器」页新增两块。运营者从商汤后台
-  看回真实用量 → 填进表格 → 预演 diff → 确认落盘并重启。改 `only` / `anchors` /
-  `week_anchors` 走 `burner.yaml`，改 burned/credits/锚点走账本； burned 的修正
-  **注入校准事件而不是覆盖 events**，否则重启后窗口口径在边界上跳变。
 
 ## 3.5 接入真实供应商（商汤日日新 / NVIDIA / Kimi）
 
@@ -687,15 +677,6 @@ ZK-AI/
 │   ├── services/         # health_service, model_service, request_service, usage_service,
 │   │                     # chatgpt_service（ChatGPT/Codex 客户端配置，见 §3.6.3）
 │   │                     # events/ 事件中台：规则匹配、语义去重、飞书推送、跳数熔断
-│   │                     # agent/ 任务台（2026-11-14 按职责拆分）：
-│   │                     #   service.py            门面（78 行，只做状态装配）
-│   │                     #   service_session.py    会话生命周期 + SSE
-│   │                     #   service_loop.py       任务循环 / 工具调度 / 审批
-│   │                     #   service_delegate.py   外部执行体委派
-│   │                     #   service_child.py      子任务派生
-│   │                     #   service_common.py     共享常量 + _Running
-│   │                     #   agent/cli/ 执行体适配层（registry/runner/adapters/launcher）
-│   │                     #   agent/tools.py 工作区工具 · prompts.py 系统提示词
 │   └── main.py           # create_app 工厂
 ├── config/               # *.example.yaml（可提交）+ *.yaml（本地，已忽略）
 │                         # 另有 providers.real.example.yaml / models.real.example.yaml
@@ -703,12 +684,12 @@ ZK-AI/
 │                         # chatgpt.yaml / chatgpt.example.yaml —— 桌面版期望配置，见 §3.6.3
 ├── scripts/              # init_db, health_check, benchmark, mock_upstream, smoke_test,
 │                         # setup_zcode, port_guard, zkai_client, backfill_cost,
-│                         # start_gateway.cmd, burn_sensenova.py + start_burner.cmd（积分消耗器，见使用手册）
-│                         # event_watch.py（事件信号采集）+ agent_worker.py（事件中台接单程序）
+│                         # start_gateway.cmd
+│                         # event_watch.py（事件信号采集）
 │                         # desktop_channels.py（桌面版通道只读盘点，A/B 两层）
 │                         # desktop_acp.py（桌面版 ACP 客户端，支持加载已有会话，见 docs/总控大脑-能力矩阵与差距分析-20261105.md 附录 D/E）
 │                         # 一键换机用外部 Skill 引擎，项目只留 .migrate/manifest.toml（见 §20.1）
-├── tests/                # conftest + 70 个测试模块，1644 个用例，全部 Mock
+├── tests/                # conftest + 56 个测试模块，1189 个用例，全部 Mock
 ├── 使用手册.md            # ⭐ 面向使用者：三步上手、改配置、常见问题（先看这个）
 ├── Dockerfile
 ├── docker-compose.yml
@@ -716,8 +697,8 @@ ZK-AI/
 └── LICENSE               # MIT
 ```
 
-规模：`app/` 123 个文件约 37,533 行，`tests/` 70 个测试模块 1644 个用例（约 29,778 行），
-`scripts/` 23 个文件约 7,000 行。（口径：`find app tests scripts -name '*.py' | xargs wc -l`；
+规模：`app/` 89 个文件约 28,262 行，`tests/` 56 个测试模块 1189 个用例（约 22,754 行），
+`scripts/` 21 个文件约 4,461 行。（口径：`find app tests scripts -name '*.py' | xargs wc -l`；
 用例数由 `tests/test_doc_scale.py` 拿 pytest 真实收集数核对。）
 数字更新至 2026-12-23（分块滚动摘要/可观测/tool 瘦身/首包超时）；此前 2026-11-23：harness「经常中断」的第三根因——①心跳 UA 白名单补
 `deepseek-harness`（线上原文对不上 `ds-harness`，618 条请求零心跳）；
@@ -731,7 +712,7 @@ ZK-AI/
 此前只有 OpenAI 兼容路径有）；②热加载完整性重构：可热更字段原地生效
 （含 retry:/request:/credential_rotation: 段），启动期字段点名「需重启」
 （reload 返回值与 `/health` 的 `restart_required`，控制台「需要处理」面板有行）；
-③修死键（`deploy.burner_dir`、顶层 `watch_config*` 补桥接，`request` 两守卫
+③修死键（顶层 `watch_config*` 补桥接，`request` 两守卫
 补 YAML 入口），立「示例键必有消费方」「Settings 字段必须分类」两条守卫；
 ④SSE 注释行 UA 黑名单可配置（`request.sse_comment_denylist`，可热更）。
 2026-11-29 反转：白名单→黑名单——默认对所有客户端发心跳，只有黑名单里的 UA 不发。
@@ -761,7 +742,6 @@ Anthropic 兼容接口文档 / 下线公告补全 9 个目录 id 的预设（V4.
 新增 CodeArtsAdapter（`codearts run -m provider/model --variant 强度`，
 Windows 走原生 exe + 适配器补齐官方包装器的环境变量，AK/SK 经 .env 继承），
 base 补「退出码 0 但认证失败」的识别（按 ASCII 变量名匹配，兼容终端转码）；
-cli_tools 双配置加 codearts 工具与 cli-codearts 角色；补 5 条回归，
 端到端实跑验证（未授权 → 正确分类 AUTH），用例 1353 → 1358。
 2026-11-12 续：修码道执行体显示「CLI 自配模型」——根因是三处位置/状态问题：
 AK/SK 放在 `~/.codeartsdoer/installers/.env`（CLI 与网关都不读）、folderTrust
@@ -770,8 +750,6 @@ AK/SK 放在 `~/.codeartsdoer/installers/.env`（CLI 与网关都不读）、fol
 `codearts models` 实测的 11 个 id；另修 `--manual_approval` 无头挂死（90s
 实测）、effort 旋钮未暴露，并更正「CLI 输出 GBK」的误判（实为 UTF-8）。
 补 2 条回归（均经变异验证），用例 1358 → 1360。
-2026-11-12 午后续：修「@ 委派丢工作区」——`agent.html` 的多段委派 payload
-只带 `items`，后端回落 `agent_workspace=.`（ZK-AI 项目根），再叠任务空间，
 把刀具项目任务派进了错误目录。前端补 `payload.workspace = state.workspace`
 （续接会话仍由后端优先用会话已存的 workspace），补前端静态守卫 + 后端
 契约 2 条回归（均经变异验证），浏览器真机验抓到 body 里的 workspace，
@@ -1268,8 +1246,7 @@ X-ZKAI-Fallback: true          # 仅在发生故障转移时出现
 | 🧩 模型 | 模型 → 部署 → 供应商全景；**路由预览**（不花钱就能看到某个请求会怎么走）；**模型市场**（探测供应商真实可用模型，点选即预填上下文/能力/价格）；**执行体与价格**（外部 CLI 能调哪些模型、什么价，二级入口） |
 | 📈 用量 | 按天 / 供应商 / 模型 / 凭据的 token 与等价成本 |
 | 📨 请求记录 | 多条件筛选 + 分页；点击任意一行看**每一次尝试**的上游错误原文与路由决策 |
-| 📡 事件流 / 🤖 Agent 任务台 / 📁 任务空间 | 自动化板块的三个内嵌页（iframe），分别对应 `/ui/events`、`/ui/agent`、`/ui/taskspaces` |
-| 🔥 积分消耗器 | 已停用（`config/burner.yaml` 的 `disabled: true`），侧栏灰显；进去是只读账本与日志 |
+| 📡 事件流 | 自动化板块的内嵌页（iframe），对应 `/ui/events` |
 
 侧栏按**对象**分四组（巡检 / 配置 / 观测 / 自动化），不按操作分——详见
 `docs/界面交互方案.md` §1–§2。2026-11-10 改版前是「按操作开面板」，
@@ -1315,14 +1292,6 @@ X-ZKAI-Fallback: true          # 仅在发生故障转移时出现
 | `POST` | `/admin/chatgpt/apply` | 按期望配置重写本机 `~/.codex/config.toml`（写前备份） |
 | `POST` | `/admin/chatgpt/sync-env` | 把网关令牌写进用户级环境变量（修桌面版「Missing environment variable」/ 令牌陈旧） |
 | `POST` | `/admin/chatgpt` | 热切换：把模型提到 `zk-auto` 链首（不重启桌面版） |
-| `GET` | `/admin/burner` | 消耗器现状快照（每账号窗口账 / 限流 / 停靠 / 费率） |
-| `PUT` | `/admin/burner/config` | 改 burner.yaml 的运营参数（并发 / 上下限 / only / 锚点），保存后重启 |
-| `GET` | `/admin/burner/reconcile` | 账号核对的当前快照（账本 + 配置，表单初值） |
-| `POST` | `/admin/burner/reconcile` | 核对预演（只读）：逐账号 diff，差值 >2000 且 >5% 标红 |
-| `PUT` | `/admin/burner/reconcile` | 核对落盘：burned/credits 写账本，only/anchors/week_anchors 写 burner.yaml |
-| `POST` | `/admin/burner/calibrate` | 按后台实扣积分反推费率（采纳后走 reconcile 通道落盘并重启） |
-| `GET` | `/admin/burner/log/stream` | SSE 实时日志（预热 40 行 + 字节偏移 tail，只输出完整行） |
-| `GET` | `/admin/burner/log/tail` | 日志尾部一次性文本（SSE 断了前端降级用的兜底） |
 
 **控制台的写操作都是「文件即真相」**：模型/别名/供应商/Key/限额的改动直接回写
 `config/*.yaml`（ruamel 保注释往返），删掉的条目重启/reload 不会复活；
@@ -1335,51 +1304,6 @@ X-ZKAI-Fallback: true          # 仅在发生故障转移时出现
 curl -s "http://127.0.0.1:8317/admin/router/preview?model=zk-coding&prompt=write%20a%20python%20function&tools=2&json_mode=true" \
   -H 'X-Admin-Token: <token>'
 ```
-
----
-
-### 13.3 ZK-Agent 任务台（`/ui/agent`）
-
-网关进程内的 Codex 式批量任务跑批器（无新进程/端口）：浏览器里给一句话任务，
-agent 循环「LLM → 工具调用 → 回填结果 → 再 LLM」直到给出总结。**不是 IDE 替代品**
-——定位是批量改写、挂机跑批这类无人值守任务，以及展示网关的路由/统计能力。
-
-实现要点：
-
-- **进程内直调**：每步非流式调 `RequestService.chat`（带 tools），复用别名路由、
-  凭据池、限额与用量统计；`session_id = agent-{sid}` 触发凭据亲和，长任务钉在同一把 Key
-- **工具两层**：`read_file / list_dir / search_files / grep` 只读直执行；
-  `write_file / run_command` 是否停下审批由会话的**权限档**决定——
-  `default`（界内写文件直接做、命令仍批准）/ `ask`（两者都批准）/ `full`（都不再批准）。
-  要审批时 `prepare` 渲染 diff/命令预览并校验黑名单，用户批准后才 `perform`。
-  **黑名单与越界检查在 `perform` 里还会再跑一次**，所以免审批路径同样拦得住。
-  所有路径 `resolve()` 后必须落在工作区（新建任务时选文件夹，默认
-  `ZKAI_AGENT_WORKSPACE`）内，`..`/绝对路径/符号链接逃逸一律拒绝
-- **熔断**：单任务步数默认**不设上限**（`ZKAI_AGENT_MAX_STEPS=0`，填正数恢复上限）、
-  并发会话数（`ZKAI_AGENT_MAX_CONCURRENT=3`，超出的排队）、上下文超限（
-  `ZKAI_AGENT_CONTEXT_TOKEN_LIMIT`）触发临时摘要压缩
-- **持久化**：`agent_sessions` / `agent_messages` 两张表；transcript 行本身就是
-  LLM 重放历史（user/assistant/tool 三种 role + kind 区分显示行），重启后可回看，
-  中断会话接着发消息即续跑；启动时把无主 running 会话标记 `interrupted`
-- **事件流**：`GET .../events` SSE（snapshot 回放 + 实时事件 + 15s 心跳），前端用
-  fetch 流消费（EventSource 无法带 admin token 头）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/ui/agent` | 任务台页面（页面壳公开，数据接口鉴权） |
-| `GET` | `/admin/agent/models` | 会话可选的模型/别名清单 |
-| `GET` | `/admin/agent/fs/list?path=` | 工作区选择器：列子目录 + 盘符 + 常用位置 |
-| `GET` | `/admin/agent/sessions` | 会话列表（惰性清理僵尸 running） |
-| `POST` | `/admin/agent/sessions` | 创建会话并启动循环 `{task, model?, workspace?, permission?}` |
-| `GET` | `/admin/agent/sessions/{id}` | 会话详情 + 全部 transcript 行 |
-| `POST` | `/admin/agent/sessions/{id}/messages` | 终态会话追加任务（重放历史续跑） |
-| `POST` | `/admin/agent/sessions/{id}/permission` | 改权限档 `{permission}`（运行中立即生效） |
-| `POST` | `/admin/agent/sessions/{id}/cancel` | 取消（挂起的审批一并拒绝） |
-| `DELETE` | `/admin/agent/sessions/{id}` | 删除会话（执行中 409） |
-| `POST` | `/admin/agent/sessions/{id}/approvals/{aid}` | 审批决定 `{approved, remember}` |
-| `GET` | `/admin/agent/sessions/{id}/events` | SSE 事件流 |
-
-`ZKAI_AGENT_ENABLED=false` 整体下线（`/admin/agent/*` 与页面同时消失）。
 
 ---
 
@@ -1481,7 +1405,7 @@ python scripts/benchmark.py --stream --json             # 压流式路径，输�
 
 ## 18. 测试
 
-**1644 个用例，全部通过，零网络、零真实配额。**
+**1189 个用例，全部通过，零网络、零真实配额。**
 
 ```bash
 uv run pytest -q                                   # 全量
@@ -1500,8 +1424,6 @@ uv run pytest --cov=app --cov-report=term-missing  # 覆盖率
 | `tests/test_config.py` | `.env` 注入进程环境、`${VAR}` 插值与默认值、env 优先于 YAML、三文件端到端加载、`*.example.yaml` 兜底、凭证配置告警 |
 | `tests/test_adapters.py` | **只在真实端点上才会暴露的形状**：推理模型只回思考内容、`base_url` 尾斜杠、带厂商前缀的模型名 |
 | `tests/test_deploy_config.py` | 部署形态：公网入口显式配置 / 回落 host:port / remote 判定、`config.yaml` 的 `deploy` 段桥接、`/health` 的 deploy 块 |
-| `tests/test_burner_log.py` | 消耗器日志：增量游标、半行不拆条、文件缺失不断流、截断后重置、降级 tail |
-| `tests/test_burner_reconcile.py` | 账号核对：anchors 序列化往返、逐账号 diff、校准事件注入（窗口口径连续）、停靠、费率反推、重启三形态 |
 所有测试都用 `FakeAdapter`，**不会**发出任何真实请求。
 
 ### 开发过程中被测试/冒烟测出来的 11 个真实缺陷
@@ -1635,9 +1557,8 @@ docker run --rm -p 8317:8317 \
 项目自带的 `migrate.py` / `export_machine.cmd` / `import_machine.cmd` 已删除。
 项目侧只保留 `.migrate/manifest.toml`（声明搬什么，可提交、不含密钥值）。
 
-整套可迁移状态 = `.env`（所有 Key）+ `config/*.yaml`（供应商/模型/别名/消耗器/
-桌面版期望配置）+ `data/zkai.db`（用量、Agent 会话、限额账本）+ 消耗器账本
-`data/burn_state.json` / `data/rate_limits.json`。
+整套可迁移状态 = `.env`（所有 Key）+ `config/*.yaml`（供应商/模型/别名/
+桌面版期望配置）+ `data/zkai.db`（用量、限额账本）+ `data/rate_limits.json`。
 
 - **旧电脑**：触发一键换机 Skill（说「一键换机」），或手动跑引擎 CLI
   `migrate.cmd export --root .` → 口令交互输入 → 得到加密 `.enc` 包。
@@ -1665,8 +1586,7 @@ docker run --rm -p 8317:8317 \
 - **在已经跑过网关的机器上重导（含本机自我修复）：先从托盘右键「退出」再导入**。
   导入会先备份并删除目标机上残留的 `data/zkai.db-wal` / `-shm`——留着上一代的
   WAL 去开新库，就是 `database disk image is malformed`。
-- 启动失败不再静默：托盘进程自己的输出在 `data/tray_gateway.log`（消耗器为
-  `data/tray_burner.log`），网关进程输出在 `data/gateway.log`。托盘没起来时
+- 启动失败不再静默：托盘进程自己的输出在 `data/tray_gateway.log`，网关进程输出在 `data/gateway.log`。托盘没起来时
   `start_gateway.cmd` 会留在窗口里打印退出码和日志末尾，不会再「闪退后一无所知」。
 
 换机的坑与常见问题见使用手册「一键换机」一节。

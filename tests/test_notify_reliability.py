@@ -140,7 +140,7 @@ async def test_card_deeplinks_the_session_when_present(
     event_service: EventService,
     push_recorder: list[int],
 ) -> None:
-    """交活带了 session_id，卡片按钮就该直达那个会话（agent.html 早支持 ?session=）。"""
+    """交活卡片按钮直达事件流页。"""
     created = await event_service.ingest(
         {"source": "zkai-gateway", "type": "health.quarantined", "object": "dep"}
     )
@@ -158,7 +158,7 @@ async def test_card_deeplinks_the_session_when_present(
         if element.get("tag") == "action"
         for action in element.get("actions", [])
     ]
-    assert any(str(url).endswith("/ui/agent?session=sess-abc") for url in urls)
+    assert any(str(url).endswith("/ui/events") for url in urls)
 
 
 # --------------------------------------------------------------------------- #

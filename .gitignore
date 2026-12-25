@@ -10,9 +10,6 @@ imports_backup/
 config/config.yaml
 config/providers.yaml
 config/models.yaml
-config/burner.yaml
-config/cli_tools.yaml
-config/model_catalog.yaml
 # 事件规则里带 webhook（用 ${FEISHU_WEBHOOK} 引用，但运营者可能手滑写死），
 # 与其它现役配置同样处理：模板可提交，现役不进仓库
 config/events.yaml
@@ -80,8 +77,6 @@ config/*.bak*
 #   误提交（2026-09-29 发现）。两个都写上，避免再踩。
 .workbuddy/
 .workbuddy-ai/
-# 任务空间：每次派活自动生成的独立目录（含产物、日志、进度），不进仓库
-.taskspaces/
 # 码道 CLI 在 workspace 根生成的项目级元数据（AGENTS.md / mem-exp-config.json
 # 等），不是源码；目录自带的 .gitignore 只挡了 npm 产物，这里整目录排除。
 # 2026-11-12 实测：漏这条时 `git add -A` 会把这两个文件一起提交。

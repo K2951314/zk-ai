@@ -91,12 +91,6 @@ class Database:
         # 映射 not_before（2026-11-09 删死列）。条目保留只为老库幂等，新库多一个
         # 空列无害；迁移历史不回头改，避免回滚时旧代码找不到列。
         ("events", "not_before", "ALTER TABLE events ADD COLUMN not_before TIMESTAMP"),
-        # 2026-11-07：任务台权限档（default / ask / full）
-        (
-            "agent_sessions",
-            "permission",
-            "ALTER TABLE agent_sessions ADD COLUMN permission VARCHAR(16) DEFAULT 'default'",
-        ),
         # 2026-11-13：流式请求的**整条流墙钟**（latency_ms 只记首块）。
         # 没有它，「首字节慢」和「生成慢」在数据上分不开。
         (
@@ -162,7 +156,7 @@ class Database:
         (SQLite is single-writer anyway), and two sessions overlapping on that
         connection corrupt each other's implicit transaction — observed as
         silently lost UPDATEs and spurious "no transaction is active" commits
-        when the ZK-Agent loop wrote status rows while a console poller read
+        when a background loop wrote status rows while a console poller read
         them. Contention is a non-issue at personal-gateway scale.
         """
         async with self._tx_lock:

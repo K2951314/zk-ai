@@ -164,8 +164,8 @@ def _tray_exit_code(proc: subprocess.Popen[bytes] | None) -> int | None:
 
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else "gateway"
-    if mode not in {"gateway", "burner"}:
-        print(f"用法：launch_hidden.py [gateway|burner] [额外参数]；收到 {mode!r}")
+    if mode != "gateway":
+        print(f"用法：launch_hidden.py [gateway] [额外参数]；收到 {mode!r}")
         return 2
     interpreter, env_extra = _child_interpreter()
     if not interpreter.exists():

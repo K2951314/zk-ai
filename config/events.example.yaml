@@ -11,7 +11,7 @@
 #   when.source   来源 glob，如 zkai-gateway / github / server / "pr-*"
 #   when.types    事件类型 glob，如 health.quarantined / "pr.*"
 #   when.match    payload 字段的 glob 匹配（全部满足才命中）
-#   to            执行体角色（cli_tools.yaml 里的 role），**不是模型名**
+#   to            执行体角色，**不是模型名**
 #   cwd           执行体的工作目录
 #   skill         要 Agent 参照的 skill 名（会拼进指令第一句）
 #   ask           给 Agent 的一句话指令
@@ -26,13 +26,8 @@
 # 三条约定（跟本项目其他配置一致）
 #   1. 密钥只进 .env：webhook 里写 ${FEISHU_WEBHOOK}，别把真 URL 写在这个文件
 #   2. 面向运营者的报错必须是中文（tests/test_console_zh.py 会扫）
-#   3. 改完跑一下 scripts/check_config.py，它会检查规则引用的角色是否存在
+#   3. 改完跑一下 scripts/check_config.py
 #
-# ⚠ `to` 必须指向 **cli_tools.yaml 里真正可用** 的角色。2026-11-02 实测本机
-#   claude CLI 未安装（cli_tools.yaml 写着 enabled: true 但命令找不到），
-#   cli-claude 因此不可用，所以这里默认派给 cli-skill（codex，自带 ~/.codex/skills，
-#   正好适合「按 skill 处理」这类活）。装好 claude 后把 to 改回 cli-claude 即可。
-#   查当前可用角色：`python scripts/agent_worker.py --once` 启动日志会打印一行。
 
 enabled: true
 
@@ -65,8 +60,7 @@ rules:
   # 信号来自 scripts/event_watch.py：/health 里 quarantined_deployments 有变化、
   # 健康检查转红、或 429 在窗口内突增。
   #
-  # 为什么值得自动化：以前发现 429 全靠人工看日志 + 回忆「消耗器是不是在烧」。
-  # 这条会把「查 burner 状态 / 看 429 分布 / 给根因判断」固定下来。
+  # 这条把「看 429 分布 / 给根因判断」固定下来。
   # ---------------------------------------------------------------------------
   - name: 网关健康异常
     when:
@@ -77,7 +71,7 @@ rules:
     skill: zkai-ops
     # 指令写成单行：`>-` 折行会在中文断句处留一个空格（"在烧 （systemctl"），
     # 模型读起来别扭，人看着也脏
-    ask: "按 skill 里「隔离排查」一节处理：先确认积分消耗器是否在烧（systemctl is-active zkai-burner），再查 429 的分布与隔离原因，给出根因判断。**只读诊断，不要改任何配置、不要重启服务。**"
+    ask: "按 skill 里「隔离排查」一节处理：查 429 的分布与隔离原因，给出根因判断。**只读诊断，不要改任何配置、不要重启服务。**"
     group: gateway-health
     dedupe_window: 1800
     parallel: 1

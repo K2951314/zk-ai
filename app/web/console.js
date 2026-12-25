@@ -54,23 +54,19 @@ function mnavMore() {
   const items = Array.from(document.querySelectorAll("#tabs button[data-view]"))
     .filter(btn => !bottom.has(btn.dataset.view))
     .map(btn => {
-      // 取文案时把 .ico（emoji）和 .nav-off（「已停用」徽标）都摘掉，
-      // 不能直接用 lastChild.textContent——消耗器那个按钮的最后一个子节点
-      // 正好是徽标，取出来会只剩「已停用」三个字。
+      // 取文案时把 .ico（emoji）摘掉。
       const clone = btn.cloneNode(true);
-      clone.querySelectorAll(".ico, .nav-off").forEach(n => n.remove());
+      clone.querySelectorAll(".ico").forEach(n => n.remove());
       return {
         view: btn.dataset.view,
         ico: (btn.querySelector(".ico") || {}).textContent || "",
         label: (clone.textContent || "").trim(),
-        off: btn.classList.contains("is-disabled"),
       };
     });
   const rows = items.map(m => {
     const attrs = `href="javascript:void 0" data-go="${m.view}"`;
     return `<a class="mnav-row" ${attrs}><span class="ico">${m.ico}</span>`
       + `<span class="grow" style="text-align:left">${esc(m.label)}</span>`
-      + (m.off ? `<span class="nav-off">已停用</span>` : "")
       + `<span class="muted">›</span></a>`;
   }).join("");
   mnavPanel(`<div class="dr-head"><h2 class="grow">更多</h2>`
@@ -86,7 +82,7 @@ function mnavMore() {
 function mnavSync() {
   const bar = $("#mnav");
   if (!bar) return;
-  // 内嵌页视图（事件流 / Agent）没有自己的底部 Tab，落在「更多」名下
+  // 内嵌页视图（事件流）没有自己的底部 Tab，落在「更多」名下
   const tabs = new Set(MNAV.map(m => m.view));
   const active = tabs.has(state.view) ? state.view : "more";
   bar.querySelectorAll("a[data-mnav]").forEach(a => {
@@ -96,7 +92,7 @@ function mnavSync() {
 
 /** 手机上把长页面改成手风琴：每个 h4.sec 开头的片段包成可折叠的一块。
 
-    消耗器页 3500+px，全展开时运营者得滚半天才找得到想要的那一节。
+    长页面全展开时运营者得滚半天才找得到想要的那一节。
     默认展开第一个（通常是状态/总览），其余折起来。
 */
 function accordionSections(root) {
@@ -201,15 +197,6 @@ function ago(iso) {
 function num(n) { return (n ?? 0).toLocaleString("zh-CN"); }
 function pct(v) { return v == null ? "-" : (v * 100).toFixed(1) + "%"; }
 
-/** 消耗器账号名简称：SENSENOVA_API_KEY_02 → S_02，SENSENOVA_API_KEY → S_01。
- *  全名太长（23 字符），表格里每行都显示会挤掉有用信息的空间。
- *  title 属性保留全名，鼠标悬停可见。 */
-function sName(full) {
-  const s = String(full || "");
-  const m = s.match(/SENSENOVA_API_KEY(?:_(\d+))?$/);
-  if (!m) return s;
-  return "S_" + (m[1] ? m[1].padStart(2, "0") : "01");
-}
 function dur(sec) {
   sec = Math.max(0, Math.round(sec || 0));
   if (sec < 60) return sec + "s";
@@ -322,17 +309,11 @@ async function api(path, opts = {}) {
 /* ================= 视图注册 ================= */
 const LOADERS = {
   overview: loadOverview, pool: loadPool, requests: loadRequests,
-  usage: loadUsage, models: loadModels, burner: loadBurner, report: loadReport,
-  events: loadEvents, agent: loadAgent, taskspaces: loadTaskspaces,
-  pricing: loadPricing,
+  usage: loadUsage, models: loadModels, report: loadReport,
+  events: loadEvents,
 };
-//: 内嵌页视图：这两页是独立应用（事件流 / Agent 任务台），用 iframe 装进右侧
-//: 内容区，而不是另开标签页——切走再切回来要保留现场（Agent 正在跑的会话
-//: 不能因为刷新一次就重建）。所以 frame 只建一次。
-const EMBED_VIEWS = new Set(["events", "agent", "taskspaces", "pricing"]);
-//: 二级视图 → 侧栏里该高亮哪个一级入口。pricing（执行体与价格）不是独立对象，
-//: 它归在「模型」下，入口是模型页的按钮（2026-11-10 从侧栏下沉）。
-const PARENT_VIEW = { pricing: "models" };
+//: 内嵌页视图：事件流是独立应用，用 iframe 装进右侧内容区，frame 只建一次。
+const EMBED_VIEWS = new Set(["events"]);
 const _frames = {};
 function embedFrame(id, src) {
   const host = $("#view-" + id);
@@ -341,31 +322,19 @@ function embedFrame(id, src) {
   if (built && host.contains(built)) return;   // 已经挂好，别重建
   const frame = document.createElement("iframe");
   frame.className = "view-frame";
-  frame.title = id === "agent" ? "Agent 任务台"
-    : id === "taskspaces" ? "任务空间"
-    : id === "pricing" ? "执行体与价格" : "事件流";
+  frame.title = "事件流";
   frame.src = src;
   host.innerHTML = "";
   host.appendChild(frame);
   _frames[id] = frame;
 }
 function loadEvents() { embedFrame("events", "/ui/events?embed=1"); }
-//: Agent 页自带模型选择 / 新任务 / 停止这些必需控件，所以不隐藏它的顶栏，
-//: 直接整页嵌进来 —— 它是「右侧的一个应用」，不是控制台的一段内容。
-function loadAgent() { embedFrame("agent", "/ui/agent"); }
-function loadPricing() { embedFrame("pricing", "/ui/models"); }
-//: 任务空间也是独立应用（每个任务一个文件夹、可打开目录），同样用 iframe 装。
-function loadTaskspaces() { embedFrame("taskspaces", "/ui/taskspaces"); }
 function switchView(name) {
-  if (state.view === "burner" && name !== "burner") blStop();
   if (state.view === "report" && name !== "report") reportStop();
   state.view = name;
   // 内嵌页自己管滚动与内边距，主区留 padding 会多出一圈空白
   document.body.classList.toggle("embed-view", EMBED_VIEWS.has(name));
-  // 二级视图在侧栏里没有自己的按钮（如 pricing 归在「模型」下），
-  // 这时高亮它所属的一级板块。不这样做的话，从「模型」页点「执行体与价格」
-  // 进去，侧栏会一项都不亮——运营者会以为「我不在任何页面」。
-  const highlight = PARENT_VIEW[name] || name;
+  const highlight = name;
   document.querySelectorAll("nav button").forEach(b =>
     b.classList.toggle("active", b.dataset.view === highlight));
   document.querySelectorAll("section.view").forEach(s =>
@@ -1511,7 +1480,7 @@ async function loadModels() {
     <div class="toolbar"><h4 class="sec grow" style="margin:0">模型（${(m.data || []).length}）</h4>
       <button class="primary" id="md-market">🧺 模型市场（从供应商导入）</button>
       <button id="md-new">➕ 手动新建</button>
-      <button id="md-pricing" title="每个外部 CLI 执行体能调哪些模型、分别什么价">💲 执行体与价格</button></div>
+</div>
     <div class="tablewrap"><table><thead><tr><th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">状态</th><th scope="col">上下文</th><th scope="col">部署（故障转移顺序）</th></tr></thead>
       <tbody>${modelRows}</tbody></table></div>
     <div class="toolbar" style="margin-top:22px"><h4 class="sec grow" style="margin:0">别名（对外稳定入口）</h4>
@@ -1556,10 +1525,6 @@ async function loadModels() {
   };
   $("#md-new").onclick = () => openModelModal(null);
   $("#md-market").onclick = openMarketModal;
-  // 执行体与价格原是侧栏一级入口（data-view="pricing"），2026-11-10 收进本页：
-  // 它回答的是「外部 CLI 能调哪些模型、多少钱」，与模型表同属「模型」这个对象，
-  // 单开一个一级入口等于让运营者自己记得「模型在三个地方都有一点」。
-  $("#md-pricing").onclick = () => switchView("pricing");
   $("#al-new").onclick = () => openAliasModal(null);
   document.querySelectorAll("[data-edit-model]").forEach(b =>
     b.onclick = () => openModelModal(b.dataset.editModel));
@@ -2917,573 +2882,6 @@ const urlView = new URLSearchParams(location.search).get("view");
 const initialView = (urlView && LOADERS[urlView]) ? urlView : state.view;
 history.replaceState(null, "", "/ui");
 switchView(initialView);
-/* ================= 积分消耗器 ================= */
-/* 独立进程（scripts/burn_sensenova.py）烧商汤 Flash-Lite 专属池积分，1:1 折算成
-   kimi-k3 可用积分。它不经网关，所以这里单独一页：左边是每账号的窗口账
-   （什么时候该停、什么时候满血），右边是 config/burner.yaml 的可调参数。
-   改配置只写 YAML，重启消耗器才生效——页面里说清楚，避免以为改了立刻见效。 */
-const BURNER_LABELS = {
-  model: "模型（只能是 Flash-lite）",
-  concurrency: "全局并发上限",
-  per_account_start: "单账号起始并发",
-  per_account_max: "单账号并发上限",
-  starve_after: "饥饿救济阈值（秒）",
-  starve_grace: "重启宽限期（秒）",
-  rate_park_after: "限流停靠：连续 429 次数",
-  rate_park_seconds: "限流停靠时长（秒）",
-  connect_timeout: "连接超时（秒）",
-  read_timeout: "读取超时（秒）",
-  max_tokens: "单次输出上限",
-  filler_chars: "输入填充字符数",
-  rate_in: "输入费率（积分/百万token）",
-  rate_out: "输出费率（积分/百万token）",
-  safety_margin: "安全系数",
-  window_credits: "5h 窗口积分上限",
-  weekly_credits: "周积分上限",
-  pool_total_credits: "累计绝对上限（0=关）",
-  quota_park_hours: "额度耗尽停靠时长（小时）",
-  only: "只烧这些 Key",
-  anchors: "5h 窗口锚点",
-  week_anchors: "周窗口锚点（按账号）",
-  week_anchor: "全局周锚点（回落值）",
-  account_groups: "同账号 Key 分组",
-  cooldown_base: "429 首次冷却（秒）",
-  cooldown_max: "429 冷却上限（秒）",
-  summary_interval: "汇总打印间隔（秒）",
-  max_seconds: "最长运行秒数（0=常驻）",
-};
-const BURNER_NUM = new Set(["concurrency","per_account_start","per_account_max","max_tokens",
-  "filler_chars","rate_in","rate_out","safety_margin","window_credits","weekly_credits",
-  "pool_total_credits","quota_park_hours","cooldown_base","cooldown_max",
-  "summary_interval","max_seconds"]);
-const BURNER_WIDE = new Set(["account_groups"]);
-
-/* 配置表单分组（h5 小标题；别用 h4.sec——手机手风琴按它切片，会再切一刀）。
-   新增键没列入任何组时落到最后的「其它」。
-   only / anchors / week_anchors / week_anchor 已移至每账号窗口账表格内联编辑，不在这里。 */
-const BURNER_GROUPS = [
-  ["烧什么", ["model", "max_tokens", "filler_chars"]],
-  ["并发与限流", ["concurrency", "per_account_start", "per_account_max",
-    "starve_after", "starve_grace", "rate_park_after", "rate_park_seconds",
-    "cooldown_base", "cooldown_max"]],
-  ["预算与费率", ["rate_in", "rate_out", "safety_margin", "window_credits",
-    "weekly_credits", "pool_total_credits", "quota_park_hours"]],
-  ["账号与窗口", ["account_groups"]],
-  ["其它", ["connect_timeout", "read_timeout", "summary_interval", "max_seconds"]],
-];
-
-function burnerField(key, value) {
-  const label = BURNER_LABELS[key] || key;
-  if (BURNER_WIDE.has(key)) {
-    return `<label class="field" style="grid-column:1/-1"><span>${esc(label)}</span>
-      <textarea id="bf-${key}" rows="2">${esc(value ?? "")}</textarea></label>`;
-  }
-  const type = BURNER_NUM.has(key) ? "number" : "text";
-  const step = BURNER_NUM.has(key) ? "any" : null;
-  return `<label class="field"><span>${esc(label)}</span>
-    <input id="bf-${key}" type="${type}" ${step ? `step="${step}"` : ""} value="${esc(value ?? "")}"></label>`;
-}
-
-function burnerFields(keys, cfg) {
-  const seen = new Set();
-  const parts = [];
-  for (const [title, members] of BURNER_GROUPS) {
-    const cells = members.filter(k => keys.includes(k));
-    if (!cells.length) continue;
-    cells.forEach(k => seen.add(k));
-    parts.push(`<h5 style="grid-column:1/-1;margin:14px 0 2px;font-size:var(--fs-12);color:var(--muted)">${esc(title)}</h5>`
-      + cells.map(k => burnerField(k, cfg[k])).join(""));
-  }
-  const rest = keys.filter(k => !seen.has(k));
-  if (rest.length) parts.push(rest.map(k => burnerField(k, cfg[k])).join(""));
-  return parts.join("");
-}
-
-const burnLog = { es: null, follow: true, retries: 0, timer: null };
-
-/* epoch -> "MM-DD HH:MM"，和窗口账表格里周锚点输入框的格式一致：
-   运营者看到下次重置，填进输入框就能直接对上，不用换算。
-   （原名 cgBoundaryText —— cg 前缀指「客户端接入」，但它其实是通用格式化，
-   被消耗器页的窗口锚点借用，2026-11-10 改名去掉误导性前缀。） */
-function monthDayTime(ts) {
-  const d = new Date(ts * 1000);
-  const p = n => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-async function loadBurner() {
-  const d = await api("/admin/burner");
-  const L = d.ledger || {};
-  const cost = d.request_cost || 0;
-  const kpi = (label, value, sub, tone) => `<div class="kpi${tone ? " is-" + tone : ""}">
-    <div class="k-label">${esc(label)}</div><div class="k-value">${value}</div>
-    <div class="k-sub">${esc(sub || "")}</div></div>`;
-  const warn = (d.warnings || []).map(w =>
-    `<div class="att-row is-warn"><span class="att-ico">⚠️</span><span>${esc(w)}</span></div>`).join("");
-  // 全局汇总：所有账号的周烧量加在一起，算出全局剩余比例和最高风险账号
-  const accts = d.accounts || [];
-  const totalBurned = accts.reduce((s, a) => s + (a.burned_week || 0), 0);
-  const totalCap = accts.reduce((s, a) => s + (a.cap_week || 0), 0);
-  const totalLeft = Math.max(0, totalCap - totalBurned);
-  const totalPct = totalCap ? Math.min(100, totalBurned / totalCap * 100) : 0;
-  // 5h 窗口汇总
-  const totalBurned5h = accts.reduce((s, a) => s + (a.burned_5h || 0), 0);
-  const totalCap5h = accts.reduce((s, a) => s + (a.cap_5h || 0), 0);
-  const totalLeft5h = Math.max(0, totalCap5h - totalBurned5h);
-  const totalPct5h = totalCap5h ? Math.min(100, totalBurned5h / totalCap5h * 100) : 0;
-  // 账号状态统计
-  const parkedCount = accts.filter(a => a.parked || a.absolute_capped).length;
-  const rateParkedCount = accts.filter(a => a.rate_parked).length;
-  const activeCount = accts.length - parkedCount - rateParkedCount;
-  // 账本新鲜度：saved_at 距今多久
-  const ledgerAge = L.saved_at ? Date.now() - new Date(L.saved_at.replace(/-/g, "/")).getTime() : 0;
-  const ledgerStale = ledgerAge > 3600000; // 超过 1 小时算过时
-  const ledgerAgeText = ledgerAge > 86400000
-    ? Math.floor(ledgerAge / 3600000) + " 小时前"
-    : ledgerAge > 3600000
-      ? Math.floor(ledgerAge / 60000) + " 分钟前"
-      : "刚刚";
-  // 最高风险账号：周烧比例最高的那个
-  const riskAcct = accts.map(a => ({
-    name: sName(a.name), pct: a.cap_week ? a.burned_week / a.cap_week * 100 : 0,
-    left: a.left_week || 0, parked: a.parked, absolute_capped: a.absolute_capped,
-  })).sort((a, b) => b.pct - a.pct)[0];
-  const riskTone = riskAcct && riskAcct.pct >= 95 ? "err" : riskAcct && riskAcct.pct >= 80 ? "warn" : "ok";
-  const riskText = riskAcct
-    ? `${riskAcct.name} ${riskAcct.pct.toFixed(0)}%`
-      + (riskAcct.pct >= 95 ? ` · 仅剩 ${num(Math.round(riskAcct.left))}` : "")
-      + (riskAcct.parked ? " · 停靠中" : "")
-    : "—";
-  // 安全系数风险说明：1.0 = 不打折（满额烧），0.95 = 留 5% 缓冲
-  const sm = L.safety_margin || 0;
-  const smTone = sm >= 0.99 ? "warn" : sm >= 0.9 ? "ok" : "warn";
-  const smBufPct = Math.round((1 - sm) * 100);
-  const smSub = sm >= 0.99
-    ? `无缓冲（满额烧），需勤核对费率`
-    : sm >= 0.9
-      ? `留 ${smBufPct}% 缓冲（约 ${num(Math.round(600000 * (1 - sm)))} 积分），正常`
-      : `留 ${smBufPct}% 缓冲，偏保守`;
-  const rows = (d.accounts || []).map(a => {
-    const pct5 = a.cap_5h ? Math.min(100, a.burned_5h / a.cap_5h * 100) : 0;
-    const pctW = a.cap_week ? Math.min(100, a.burned_week / a.cap_week * 100) : 0;
-    const b5 = a.next_5h_boundary ? monthDayTime(a.next_5h_boundary) : "—（滚动）";
-    const bW = a.next_week_boundary ? monthDayTime(a.next_week_boundary) : "—（全局）";
-    const tag = a.absolute_capped ? `<span class="tag is-err">已达上限</span>`
-      : a.parked ? `<span class="tag is-warn">停靠</span>`
-      : a.anchored_5h ? `<span class="tag is-ok">锚点</span>`
-      : `<span class="tag">滚动</span>`;
-    const rowCls = pctW >= 90 ? ' class="is-err"' : pctW >= 75 ? ' class="is-warn"' : '';
-    const burning = a.parked ? "" : "checked";
-    return `<tr${rowCls} data-name="${esc(a.name)}">
-      <td><b title="${esc(a.name)}">${esc(sName(a.name))}</b><div class="muted small">${tag}</div></td>
-      <td><div class="row-flex"><div class="bar" style="width:${Math.max(4, pct5 * 1.2)}px"><i></i></div></div>
-        <input class="rec-in" data-f="left_5h" type="number" step="any" min="0"
-          value="${Math.round(a.left_5h)}" title="剩余 ${Math.round(a.left_5h)} / 熔断 ${Math.round(a.cap_5h)}；填 0 = 停止该账号"
-          data-cost="${d.request_cost || 0}" data-cap="${Math.round(a.cap_5h)}"
-          style="width:110px;font-size:var(--fs-12)">
-        <div class="muted small">/ ${num(Math.round(a.cap_5h))} · <span class="req-left-5h">≈${num(a.requests_left_5h)} 条</span></div></td>
-      <td><div class="row-flex"><div class="bar" style="width:${Math.max(4, pctW * 1.2)}px"><i></i></div></div>
-        <input class="rec-in" data-f="left_week" type="number" step="any" min="0"
-          value="${Math.round(a.left_week)}" title="剩余 ${Math.round(a.left_week)} / 熔断 ${Math.round(a.cap_week)}；填 0 = 停止该账号"
-          data-cost="${d.request_cost || 0}" data-cap="${Math.round(a.cap_week)}"
-          style="width:110px;font-size:var(--fs-12)">
-        <div class="muted small">/ ${num(Math.round(a.cap_week))} · <span class="req-left-week">≈${num(a.requests_left_week)} 条</span></div></td>
-      <td><div class="muted small" style="margin-bottom:2px"><b>${b5}</b></div>
-        <input class="rec-in" data-f="anchor" type="text"
-          value="" placeholder="改这里 → 照抄商汤控制台"
-          title="照抄商汤控制台的 5h 重置时间，如 10-08 18:36 或 10月8日 18:36；留空 = 不改"
-          style="width:120px;font-size:var(--fs-12)"></td>
-      <td><div class="muted small" style="margin-bottom:2px"><b>${bW}</b></div>
-        <input class="rec-in" data-f="week_anchor" type="text"
-          value="" placeholder="改这里 → 照抄商汤控制台"
-          title="照抄商汤控制台的「周刷新」列，如 10-14 18:10 或 10月14日 18:10；留空 = 不改"
-          style="width:120px;font-size:var(--fs-12)"></td>
-      <td class="small">目标 ${num(a.target)} · 成功 ${num(a.ok)}
-        · <span title="与同实例其他账号抢每分钟配额，窗口滑过就恢复">限流 ${num(a.freq_hits ?? 0)}</span>
-        · <span title="专属池+通用池都扣完了，停靠到周刷新">额度用尽 ${num(a.quota_hits ?? 0)}</span>
-        ${a.starved ? '<span class="tag is-warn">已救济</span>' : ''}
-        ${a.rate_parked ? `<span class="tag is-err" title="连续 ${a.rate_streak} 次 429，停手到 ${new Date(a.rate_park_until * 1000).toLocaleString('zh-CN', {hour12:false})}；不是号坏了，到期自动重试">限流停靠</span>` : ''}
-        <div class="muted small">tokens ${fmtK(a.tokens_in)} / ${fmtK(a.tokens_out)}</div>
-        <label class="row-flex small" style="gap:4px;margin-top:4px"><input type="checkbox" class="rec-in" data-f="burning" ${burning}
-          title="取消勾选 = 这个账号停靠一个窗口周期"> 参与</label></td></tr>`;
-  }).join("");
-  const fields = burnerFields(d.form_fields || [], d.config || {});
-  $("#view-burner").innerHTML = `
-    <div class="view-head">
-      <h2>积分消耗器</h2>
-      <span class="desc">后台烧商汤 Flash-Lite 专属池积分（1:1 折算成 kimi-k3 可用积分）。
-        配置在 <code>config/burner.yaml</code>，改完<strong>重启消耗器</strong>才生效</span>
-    </div>
-    ${warn ? `<div class="attention">${warn}</div>` : ""}
-    <div class="grid kpis">
-      ${kpi("5h 窗口剩余", `${num(Math.round(totalLeft5h))}<span class="muted small"> / ${num(Math.round(totalCap5h))}</span>`,
-        `已烧 ${num(Math.round(totalBurned5h))}（${totalPct5h.toFixed(0)}%）· ${activeCount} 活跃 / ${parkedCount} 停靠 / ${rateParkedCount} 限流停靠`,
-        totalPct5h >= 80 ? "err" : totalPct5h >= 50 ? "warn" : "ok")}
-      ${kpi("本周剩余", `${num(Math.round(totalLeft))}<span class="muted small"> / ${num(Math.round(totalCap))}</span>`,
-        `已烧 ${num(Math.round(totalBurned))}（${totalPct.toFixed(0)}%）· ${num(accts.length)} 个账号 · 账本 ${ledgerStale ? "⚠ " : ""}${esc(ledgerAgeText)}`,
-        totalPct >= 80 ? "err" : totalPct >= 50 ? "warn" : "ok")}
-      ${kpi("最高风险账号", riskText,
-        riskAcct && riskAcct.pct >= 95 ? "已逼近熔断线，专属池可能溢出扣通用池" : "周烧比例最高的账号",
-        riskTone)}
-      ${kpi("单条请求", cost + " 积分", "按当前填充量与输出上限估算")}
-      ${kpi("费率", `入${num(L.rate_in)} / 出${num(L.rate_out)}`, "积分每百万 token；账本口径")}
-      ${kpi("安全系数", sm, smSub, smTone)}
-    </div>
-    <h4 class="sec">每账号窗口账</h4>
-    <div class="row-flex" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
-      <span class="tag">限流＝挤不进每分钟配额，窗口滑过自恢复</span>
-      <span class="tag is-warn">额度用尽＝积分烧完，停靠到周刷新</span>
-      <span class="tag is-err">限流停靠＝连续 429 主动停手，到点自动重试</span>
-      <details class="small" style="flex:1 1 100%"><summary style="cursor:pointer" class="muted">这三种状态详细说明 / 周锚点怎么填</summary>
-        <div class="note" style="margin-top:6px">商汤把两种完全不同的情况都返回 <code>429</code>：
-          <b>限流</b>＝<code>tpm exhausted</code>，跟同实例其他账号抢每分钟配额，<b>不是号坏了</b>；
-          <b>额度用尽</b>＝<code>entitlement exhausted</code>，专属池+通用池都扣完了。
-          看到某个号「一直限流」，是它在饿——网关会给饿超过 5 分钟的号临时借一点并发
-          （显示「已救济」），成功一次就收回。「<b>限流停靠</b>」是连续撞 limit 满阈值后主动停手，
-          省下每次冷却期满去撞一次的纯空转。
-          <br><br><b>5h 重置</b>：每行上方粗体显示系统算的下次 5h 重置时间（和商汤控制台对齐）。
-          下方输入框留空 = 不改；要改时照抄商汤控制台的重置时间（如 <code>10-08 18:36</code> 或 <code>10月8日 18:36</code>），
-          保存后粗体行会更新为新值。填的时间如果已过去，系统自动推到下一个未来边界。
-          <br><br><b>周重置</b>：同上，照抄商汤控制台的「周刷新」列（如 <code>10-14 18:10</code> 或 <code>10月14日 18:10</code>）。</div>
-      </details>
-    </div>
-    <div class="tablewrap"><table><thead><tr><th scope="col">账号</th><th scope="col">5h 剩余</th><th scope="col">本周剩余</th>
-      <th scope="col">5h 重置</th><th scope="col">周重置</th><th scope="col">状态 / 参与</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6" class="muted">暂无数据（消耗器可能还没跑过）</td></tr>'}</tbody></table></div>
-    <div class="row-flex" style="gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap">
-      <button class="mini" id="rec-btn-diff">预演改动</button>
-      <button class="primary mini" id="rec-btn-apply">保存改动并重启消耗器</button>
-      <button class="mini" id="btn-burner-toggle" title="启动或停止消耗器进程">…</button>
-      <span class="muted small" id="rec-hint">改剩余 = 校准账本；填 0 = 停止该账号；改 5h 重置 / 周重置 = 照抄商汤控制台（留空 = 不改）</span>
-      <span class="muted small" id="rec-diff" style="display:none"></span>
-    </div>
-    <h4 class="sec">实时日志</h4>
-    <div class="note">消耗器每分钟落一条汇总；异常与限流会立刻出现。
-      断线会自动重连（指数退避），你也可以暂停滚动去翻历史。</div>
-    <div class="card" style="padding:0">
-      <div class="row-flex" style="gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);align-items:center;flex-wrap:wrap">
-        <span class="dot off" id="bl-dot"></span>
-        <span class="small" id="bl-state">未连接</span>
-        <span class="grow"></span>
-        <button class="mini" id="bl-follow" title="关掉后新日志不会自动滚到底">⏸ 暂停滚动</button>
-        <button class="mini" id="bl-copy">📋 复制</button>
-        <button class="mini" id="bl-clear">🧹 清屏</button>
-      </div>
-      <pre id="bl-log" style="margin:0;padding:12px;height:280px;overflow:auto;font-size:var(--fs-12);line-height:1.55;white-space:pre-wrap;word-break:break-all"></pre>
-    </div>
-
-    <details class="card" style="margin-top:14px">
-      <summary style="cursor:pointer;font-weight:600;padding:2px 0">⚙ 高级配置（默认收起）</summary>
-      <div class="note" style="margin-top:10px">改完点保存会写入 <code>config/burner.yaml</code> 并重启消耗器生效（约 3 秒）。
-        费率 / 并发 / 预算等热更键改完即生效，模型等重启键要重启才生效。</div>
-      <div class="cfg-grid" style="margin-top:12px">${fields}</div>
-      <div class="modal-actions">
-        <button id="bf-save" class="primary">保存并重启消耗器</button>
-        <span class="muted small">写入 config/burner.yaml（保留注释），并让托盘重启消耗器使配置生效（约 3 秒）</span>
-      </div>
-    </details>`;
-  $("#bf-save").onclick = saveBurnerConfig;
-  // 启停切换按钮
-  const toggleBtn = $("#btn-burner-toggle");
-  if (toggleBtn) toggleBtn.onclick = toggleBurner;
-  refreshBurnerToggle();
-  // 输入框实时更新剩余条数：改 left_5h / left_week 时立刻重算 ≈N 条
-  document.querySelectorAll("#view-burner input.rec-in[data-f='left_5h']").forEach(inp => {
-    inp.addEventListener("input", () => {
-      const cost = parseFloat(inp.dataset.cost || 0);
-      const span = inp.closest("td").querySelector(".req-left-5h");
-      if (span && cost > 0) {
-        const left = parseFloat(inp.value) || 0;
-        span.textContent = "≈" + num(Math.round(left / cost)) + " 条";
-      }
-    });
-  });
-  document.querySelectorAll("#view-burner input.rec-in[data-f='left_week']").forEach(inp => {
-    inp.addEventListener("input", () => {
-      const cost = parseFloat(inp.dataset.cost || 0);
-      const span = inp.closest("td").querySelector(".req-left-week");
-      if (span && cost > 0) {
-        const left = parseFloat(inp.value) || 0;
-        span.textContent = "≈" + num(Math.round(left / cost)) + " 条";
-      }
-    });
-  });
-  // 日志 SSE 只连一次：loadBurner 会被自动刷新反复调用，每次重连会把
-  // 历史重发一遍并让滚动位置乱跳。
-  if (!burnLog.es && !burnLog.timer) blWire();
-  if (!recState) loadReconcile();
-}
-
-/* ================= 消耗器：实时日志（SSE + 降级轮询） ================= */
-
-function blSetState(text, ok) {
-  const dot = $("#bl-dot"), st = $("#bl-state");
-  if (!dot || !st) return;
-  dot.className = "dot " + (ok ? "on" : "off");
-  st.textContent = text;
-}
-
-function blAppend(line) {
-  const box = $("#bl-log");
-  if (!box) return;
-  box.textContent += (box.textContent ? "\n" : "") + line;
-  // 只保留尾部 2000 行：日志一晚上能长到几万行，全留着会把浏览器拖死
-  const lines = box.textContent.split("\n");
-  if (lines.length > 2000) box.textContent = lines.slice(-2000).join("\n");
-  if (burnLog.follow) box.scrollTop = box.scrollHeight;
-}
-
-function blConnect() {
-  if (burnLog.es) { burnLog.es.close(); burnLog.es = null; }
-  blSetState("连接中…", false);
-  // 退化路径：老浏览器没有 EventSource 时直接轮询，别让日志区永远空着
-  if (typeof EventSource === "undefined") { blFallback(); return; }
-  let es;
-  try {
-    // 2026-11-08 起 /zkadmin/burner/log/* 挂了鉴权；EventSource 发不了自定义
-    // header，SSE 只能走 ?token=（网关自身访问日志只记 path，见 deps.py）。
-    const blTok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
-    es = new EventSource(`/zkadmin/burner/log/stream?lines=120&within_seconds=86400${blTok}`);
-  } catch {
-    blFallback();
-    return;
-  }
-  burnLog.es = es;
-  es.onopen = () => { burnLog.retries = 0; blSetState("实时跟随中", true); };
-  es.onmessage = ev => { if (ev.data) blAppend(ev.data); };
-  es.onerror = () => {
-    es.close();
-    burnLog.es = null;
-    // 指数退避重连：1s、2s、4s…封顶 30s。代理把 SSE 挡成一次性返回时
-    // onerror 会立刻触发，退避避免把服务器打到 100% CPU。
-    const wait = Math.min(30000, 1000 * 2 ** burnLog.retries);
-    burnLog.retries += 1;
-    // 同一地址重试两次仍失败：多半是代理不支持 SSE，转轮询而不是死磕
-    if (burnLog.retries >= 2) { blFallback(); return; }
-    blSetState(`已断开，${wait / 1000 | 0} 秒后重连（第 ${burnLog.retries} 次）`, false);
-    clearTimeout(burnLog.timer);
-    burnLog.timer = setTimeout(blConnect, wait);
-  };
-}
-
-function blFallback() {
-  // EventSource 整个不可用（老浏览器 / 代理把 SSE 挡死）：退回 2 秒轮询一次。
-  blSetState("SSE 不可用，降级轮询中", false);
-  clearInterval(burnLog.timer);
-  burnLog.timer = setInterval(async () => {
-    try {
-      const r = await fetch("/zkadmin/burner/log/tail?lines=30", {
-        headers: state.token ? { "X-Admin-Token": state.token } : {},
-      });
-      if (!r.ok) { blSetState("日志读取失败 HTTP " + r.status, false); return; }
-      const text = await r.text();
-      const lines = text.trimEnd().split("\n");
-      const last = lines[lines.length - 1];
-      if (last && last !== blFallback.last) { blAppend(last); blFallback.last = last; }
-      blSetState("轮询中（最后一行）", true);
-    } catch { blSetState("读取失败，重试中", false); }
-  }, 2000);
-}
-
-function blStop() {
-  if (burnLog.es) { burnLog.es.close(); burnLog.es = null; }
-  clearTimeout(burnLog.timer);
-  clearInterval(burnLog.timer);
-  blSetState("已停止", false);
-}
-
-function blWire() {
-  const followBtn = $("#bl-follow");
-  if (followBtn) followBtn.onclick = () => {
-    burnLog.follow = !burnLog.follow;
-    followBtn.textContent = burnLog.follow ? "⏸ 暂停滚动" : "▶ 恢复滚动";
-    if (burnLog.follow) { const b = $("#bl-log"); if (b) b.scrollTop = b.scrollHeight; }
-  };
-  const copyBtn = $("#bl-copy");
-  if (copyBtn) copyBtn.onclick = () =>
-    cgCopy($("#bl-log").textContent, "日志已复制");
-  const clearBtn = $("#bl-clear");
-  if (clearBtn) clearBtn.onclick = () => { $("#bl-log").textContent = ""; };
-  blConnect();
-}
-/* ================= 消耗器：账号核对与费率校准 =================
- * 表单值只在内存里；「预演」把表单 POST 给 /admin/burner/reconcile，
- * 拿到逐账号 diff 后弹确认框，再 PUT 落盘并重启。
- * 这样运营者改错一个数字能在写盘前看见后果——账本写错不会自愈。
- * ==================================================================== */
-let recState = null;
-
-function recNum(v) { return v === null || v === undefined || v === "" ? "" : String(v); }
-
-async function loadReconcile() {
-  // 表格行由 loadBurner 用 snapshot 数据渲染（可编辑 input 已内联），
-  // 这里只负责绑定保存/预演按钮。消耗器没跑时账本文件还在，
-  // snapshot 和 reconcile 都能正常返回数据。
-  try {
-    recState = await api("/admin/burner/reconcile");
-    const hint = $("#rec-hint");
-    if (hint) hint.textContent = recState.ledger_saved_at
-      ? `账本更新于 ${recState.ledger_saved_at}`
-      : "账本还没有数据";
-    const bd = $("#rec-btn-diff"), ba = $("#rec-btn-apply");
-    if (bd) bd.onclick = recDiff;
-    if (ba) ba.onclick = recApply;
-  } catch (err) {
-    const hint = $("#rec-hint");
-    if (hint) hint.textContent = "读取账本失败: " + err.message;
-  }
-}
-
-function recCollect() {
-  // 从主表格（#view-burner 内的 table）收集每行可编辑字段
-  const accounts = [];
-  document.querySelectorAll("#view-burner table tbody tr[data-name]").forEach(tr => {
-    const item = { name: tr.dataset.name };
-    tr.querySelectorAll(".rec-in").forEach(el => {
-      const f = el.dataset.f;
-      if (el.type === "checkbox") item[f] = el.checked;
-      else item[f] = el.value.trim();
-    });
-    accounts.push(item);
-  });
-  return { accounts };
-}
-
-function recDiff() {
-  recPreview(recCollect());
-}
-
-async function recPreview(patch) {
-  try {
-    const d = await api("/admin/burner/reconcile", { method: "POST", json: patch });
-    const rows = (d.accounts || []).filter(a =>
-      ["credits_total", "left_5h", "left_week"].some(f => a[f] && a[f].delta !== null && a[f].delta !== undefined)
-      || (a.anchor && a.anchor.filled && a.anchor.filled !== a.anchor.current)
-      || (a.week_anchor && a.week_anchor.filled && a.week_anchor.filled !== a.week_anchor.current)
-      || a.burning === false);
-    let html = "";
-    if (!rows.length) {
-      html = '<div class="small muted">没有改动。</div>';
-    } else {
-      html = '<div class="mscrl"><table style="width:100%;font-size:var(--fs-12);border-collapse:collapse"><tr class="small muted">'
-        + "<td>账号</td><td>字段</td><td>账本</td><td>你填的</td><td>差</td></tr>"
-        + rows.map(a => {
-          const cells = [];
-          const push = (label, o) => cells.push(`<tr><td title="${esc(a.name)}">${esc(sName(a.name))}</td><td>${label}</td>`
-            + `<td class="muted">${esc(String(o.current ?? ""))}</td>`
-            + `<td><strong>${esc(String(o.filled ?? o.current ?? ""))}</strong></td>`
-            + `<td style="color:${o.notable ? "var(--err)" : "inherit"}">${o.delta ?? ""}</td></tr>`);
-          ["credits_total", "left_5h", "left_week"].forEach(f => {
-            if (a[f] && a[f].delta !== null && a[f].delta !== undefined) push(f, a[f]);
-          });
-          if (a.anchor && a.anchor.filled && a.anchor.filled !== a.anchor.current) push("锚点", a.anchor);
-          if (a.week_anchor && a.week_anchor.filled && a.week_anchor.filled !== a.week_anchor.current) push("周锚点", a.week_anchor);
-          if (a.burning === false) cells.push(`<tr><td title="${esc(a.name)}">${esc(sName(a.name))}</td><td>参与</td><td class="muted">烧</td><td><strong>停靠</strong></td><td></td></tr>`);
-          return cells.join("");
-        }).join("") + "</table></div>";
-    }
-    const cfg = d.config_changes || {};
-    const cfgKeys = Object.keys(cfg);
-    if (cfgKeys.length) {
-      html += `<div class="small" style="margin-top:8px">配置改动：${cfgKeys.map(k =>
-        `<code>${esc(k)}</code>`).join("、")}`
-        + (d.restart_keys && d.restart_keys.length
-          ? `　<span style="color:var(--warn)">（${d.restart_keys.map(esc).join("、")} 需要重启才生效）</span>` : "") + "</div>";
-    }
-    $("#rec-diff").innerHTML = html;
-    $("#rec-diff").style.display = "";
-    return d;
-  } catch (err) { toast(err.message, "err"); return null; }
-}
-
-async function recApply() {
-  const patch = recCollect();
-  const d = await recPreview(patch);
-  if (!d) return;
-  const cfgKeys = Object.keys(d.config_changes || {});
-  const willRestart = cfgKeys.length > 0;
-  if (!confirm(`确认保存？\n`
-    + `将写入消耗器账本${cfgKeys.length ? "和 burner.yaml（" + cfgKeys.join("、") + "）" : ""}\n`
-    + (willRestart ? "改的是配置键，保存后会自动重启消耗器（正在飞的两三秒请求会被断）。\n" : "")
-    + "\n按「确定」继续。")) return;
-  try {
-    const r = await api("/admin/burner/reconcile?restart=true", { method: "PUT", json: patch });
-    const n = (r.reconcile.ledger_written || []).length;
-    const m = (r.reconcile.config_written || []).length;
-    const rs = r.restart || {};
-    toast(`已保存：账本 ${n} 处、配置 ${m} 处；${rs.message || ""}`, rs.ok ? "ok" : "err");
-    if (!rs.ok && rs.command) toast("请手动执行：" + rs.command, "err");
-    await loadBurner();
-    setTimeout(loadBurner, 4000);
-  } catch (err) { toast(err.message, "err"); }
-}
-
-async function toggleBurner() {
-  const btn = $("#btn-burner-toggle");
-  if (!btn) return;
-  btn.disabled = true;
-  try {
-    const st = await api("/admin/burner/running");
-    if (st.running) {
-      if (!confirm("确定停止消耗器？停止后积分不再消耗。")) return;
-      const r = await api("/admin/burner/stop", { method: "POST" });
-      toast(r.message || "已停止", r.ok ? "ok" : "err");
-      if (!r.ok && r.command) toast("手动执行：" + r.command, "err");
-    } else {
-      const r = await api("/admin/burner/start", { method: "POST" });
-      toast(r.message || "已启动", r.ok ? "ok" : "err");
-      if (!r.ok && r.command) toast("手动执行：" + r.command, "err");
-    }
-    setTimeout(refreshBurnerToggle, 1500);
-    setTimeout(() => { loadBurner(); }, 3500);
-  } catch (err) {
-    toast(err.message, "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function refreshBurnerToggle() {
-  const btn = $("#btn-burner-toggle");
-  if (!btn) return;
-  try {
-    const st = await api("/admin/burner/running");
-    if (st.running) {
-      btn.textContent = "⏹ 停止消耗器";
-      btn.className = "mini is-err";
-      btn.title = "消耗器运行中，点击停止";
-    } else {
-      btn.textContent = "▶ 启动消耗器";
-      btn.className = "mini is-ok";
-      btn.title = "消耗器已停止，点击启动";
-    }
-  } catch {
-    btn.textContent = "▶ 启动消耗器";
-    btn.title = "无法获取消耗器状态";
-  }
-}
-
-async function saveBurnerConfig() {
-  const patch = {};
-  document.querySelectorAll("#view-burner [id^='bf-']").forEach(el => {
-    const key = el.id.slice(3);
-    let v = el.value;
-    if (BURNER_NUM.has(key)) { v = v.trim() === "" ? 0 : Number(v); if (Number.isNaN(v)) return toast(key + " 不是数字", "err"); }
-    patch[key] = v;
-  });
-  const btn = $("#bf-save");
-  btn.disabled = true; btn.textContent = "保存中…";
-  try {
-    // restart=true：消耗器只在自己启动时读配置，不重启这次保存就不生效。
-    // 重启由托盘心跳异步完成（约 3s），这里只承诺「已请求」。
-    await api("/admin/burner/config?restart=true", { method: "PUT", body: JSON.stringify(patch) });
-    toast("已保存，正在重启消耗器（约 3 秒后生效）", "ok");
-    await loadBurner();
-    setTimeout(loadBurner, 4000);
-  } catch (e) { toast(e.message, "err"); }
-  finally { btn.disabled = false; btn.textContent = "保存并重启"; }
-}
-
 /* ================= 体检视图（原 report.html，2026-10-07 改为内置） =================
    把网关自己的库翻译成运营者看得懂的「谁在干活、慢在哪、为什么派给它」。
    数据来自 /health + /admin/stats + /admin/requests，全程只读。
@@ -3819,7 +3217,6 @@ function reportRender(stats, reqs, days, models) {
     ? new Date(value).toLocaleString("zh-CN", { hour12: false })
     : "从未";
   const subsystemRows = [
-    ["Agent 任务台", subsystems.agent],
     ["事件中台", subsystems.events],
   ].map(([name, item]) => {
     const data = item || {};

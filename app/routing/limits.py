@@ -7,7 +7,7 @@ first place:
 - NVIDIA NIM: 40 requests/minute per account, shared across all models.
 - SenseNova: per-account points pools with a 5-hour rolling window and a weekly
   window (see 使用手册.md) — counted in tokens, because that is what actually
-  drains the pool (the burner's measured rate is ~120/360 points per Mtok).
+  drains the pool (the measured rate is ~120/360 points per Mtok).
 
 Limits are attached to provider configs as ``options.rate_limits``:
 

@@ -26,7 +26,6 @@ from app.credentials.cooldown import CooldownPolicy
 from app.credentials.pool import CredentialPool
 from app.database.db import Database
 from app.database.repository import (
-    AgentRepository,
     ConfigRepository,
     EventRepository,
     HealthRepository,
@@ -37,7 +36,6 @@ from app.retry.policy import RetryPolicy
 from app.routing.limits import RateLimiter
 from app.routing.router import Router
 from app.routing.scheduler import Scheduler
-from app.services.agent.service import AgentService
 from app.services.events.service import EventService
 from app.services.health_service import HealthService
 from app.services.model_service import ModelService
@@ -74,8 +72,6 @@ class Container:
     request_repository: RequestRepository
     usage_repository: UsageRepository
     health_repository: HealthRepository
-    agent_repository: AgentRepository
-    agent_service: AgentService
     event_repository: EventRepository
     event_service: EventService
     started_at: float = field(default_factory=time.time)
@@ -122,13 +118,6 @@ class Container:
                 logger.info("purged %d request row(s) older than 14 days", purged)
         except Exception:
             logger.exception("startup database housekeeping failed")
-        # ZK-Agent sessions that were mid-flight when the process died.
-        try:
-            interrupted = await self.agent_service.mark_stale_interrupted()
-            if interrupted:
-                logger.info("marked %d agent session(s) interrupted", interrupted)
-        except Exception:
-            logger.exception("agent session housekeeping failed")
         # 事件中台：进程重启时把「认领了但没交活」的事件放回队列，
         # 否则 worker 一崩，那条事件就永远停在 running，看起来像「还在跑」。
         try:
@@ -392,8 +381,8 @@ class Container:
     def _apply_runtime_settings(self, new_settings: Settings) -> tuple[list[str], list[str]]:
         """把新 Settings 的字段逐一比对到活对象上：能热更的原地改，其余点名。
 
-        原地 setattr 到**同一个** Settings 实例是关键：agent_service /
-        event_service / API 层都持有它的引用，换对象会让它们继续读旧值
+        原地 setattr 到**同一个** Settings 实例是关键：event_service /
+        API 层都持有它的引用，换对象会让它们继续读旧值
         （这正是原来「reload 成功却不生效」的根因）。新值来自已经过
         pydantic 校验的 ``config.settings``，这里不重复校验。
 
@@ -540,7 +529,6 @@ async def build_container(
     request_repository = RequestRepository(database)
     usage_repository = UsageRepository(database)
     health_repository = HealthRepository(database)
-    agent_repository = AgentRepository(database)
     event_repository = EventRepository(database)
 
     usage_service = UsageService(config, usage_repository)
@@ -555,12 +543,6 @@ async def build_container(
         trim_history_tokens=settings.trim_history_tokens,
         trim_summary_model=settings.trim_summary_model,
         trim_summary_timeout=settings.trim_summary_timeout,
-    )
-    agent_service = AgentService(
-        settings=settings,
-        config=config,
-        request_service=request_service,
-        repository=agent_repository,
     )
     event_service = EventService(
         settings=settings,
@@ -584,8 +566,6 @@ async def build_container(
         request_repository=request_repository,
         usage_repository=usage_repository,
         health_repository=health_repository,
-        agent_repository=agent_repository,
-        agent_service=agent_service,
         event_repository=event_repository,
         event_service=event_service,
     )

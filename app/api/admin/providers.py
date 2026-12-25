@@ -428,7 +428,7 @@ async def _verify_with_rotation(
 
 #: 探测请求给多少输出预算。
 #: ⚠ **不能用 max_tokens=1**（2026-11-11 执行体探测实测踩过，同源常量见
-#: app/services/agent/cli/models.py 的 _PROBE_MAX_TOKENS）：推理模型会把 token
+#: app/models/desktop_catalog.py 的 _PROBE_MAX_TOKENS）：推理模型会把 token
 #: 全花在 reasoning_content 上，1 token 的请求把它们**全部误判成不可用**
 #: （实测误杀 16/39，比不探测还糟）。200 够一次思考加一个词，成本仍可忽略。
 _VERIFY_MAX_TOKENS = 200
@@ -598,7 +598,7 @@ async def provider_models(
     snapshot_stale = False
     transient_notes: dict[str, str] = {}
     if provider_id == "workbuddy":
-        from app.services.agent.cli.models import read_desktop_catalog, verified_snapshot
+        from app.models.desktop_catalog import read_desktop_catalog, verified_snapshot
 
         snap = verified_snapshot()
         probed_ids = set(snap["ids"])

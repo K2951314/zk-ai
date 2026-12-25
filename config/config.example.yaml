@@ -239,8 +239,3 @@ deploy:
   public_base_url: ${ZKAI_PUBLIC_BASE_URL:-}
   # 形态标签：local / server。留空由「是否配了公网入口 + 听了哪个地址」自动判定。
   exposure: ${ZKAI_EXPOSURE:-}
-  # 消耗器（scripts/burn_sensenova.py）的账本与日志目录。
-  # 留空 = 与 ZKAI_DATA_DIR 同目录（本机部署即如此）。
-  # 服务器上必须填成 burner unit 里 --state-file/--log-file 指向的那一层，
-  # 否则控制台「账号核对」会去读写另一个账本——详见 deploy-server/README.md。
-  burner_dir: ${ZKAI_BURNER_DIR:-}

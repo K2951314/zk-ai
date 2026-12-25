@@ -212,7 +212,7 @@ async def test_human_decision_closes_the_event(service: EventService) -> None:
     )
     event_id = int(created["event"]["id"])
     await service.claim(worker="w", wait_seconds=0)
-    await service.complete(event_id, ok=True, verdict=f"建议关掉消耗器。\n{DECISION_MARKER} yes")
+    await service.complete(event_id, ok=True, verdict=f"建议关掉那个进程。\n{DECISION_MARKER} yes")
     decided = await service.decide(event_id, approved=True, note="同意")
     assert decided is not None
     assert decided["state"] == "done"
@@ -233,7 +233,7 @@ async def test_approval_redispatches_so_the_loop_actually_closes(
     )
     parent_id = int(created["event"]["id"])
     await service.claim(worker="w", wait_seconds=0)
-    await service.complete(parent_id, ok=True, verdict=f"建议关掉消耗器。\n{DECISION_MARKER} yes")
+    await service.complete(parent_id, ok=True, verdict=f"建议关掉那个进程。\n{DECISION_MARKER} yes")
 
     await service.decide(parent_id, approved=True, note="同意")
 

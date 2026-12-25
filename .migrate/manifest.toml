@@ -84,17 +84,7 @@ item_type = "dir"
 scope = "workspace"
 on_missing = "warn"
 sensitive = false
-note = "server 部署三件套：zkai-burner.service（单元）、burner.yaml（保守档）、Caddyfile（公网入口）；代码同步走 git，原 sync-server.sh 已于 2026-10-20 删除"
-
-[[items]]
-id = "config-burner"
-path = "config/burner.yaml"
-class = "recommended"
-item_type = "file"
-scope = "workspace"
-on_missing = "warn"
-sensitive = true
-note = "积分消耗器：烧哪些 key、5h/周锚点、费率与预算熔断线。缺了费率退回低估 7 倍的默认值"
+note = "server 部署：Caddyfile（公网入口）；代码同步走 git"
 
 # ── 数据：丢了能重建，但重建的是空历史 ──────────────────────────────
 [[items]]
@@ -104,16 +94,7 @@ class = "recommended"
 item_type = "sqlite"
 scope = "workspace"
 on_missing = "warn"
-note = "用量历史 + 会话 + 限流台账。64MB，backup API 快照"
-
-[[items]]
-id = "burn-state"
-path = "data/burn_state.json"
-class = "recommended"
-item_type = "file"
-scope = "workspace"
-on_missing = "warn"
-note = "消耗器锚点（每账号 5h/周窗口）；丢了重新烧穿专属池只是时间问题"
+note = "用量历史 + 限流台账。64MB，backup API 快照"
 
 [[items]]
 id = "rate-limits"
@@ -126,7 +107,7 @@ note = "限流状态"
 
 [profiles.machine-only]
 # 只换电脑、不带历史数据（包从 64MB 降到几十 KB）
-exclude = ["zkai-db", "burn-state", "rate-limits"]
+exclude = ["zkai-db", "rate-limits"]
 
 # ── 导入时允许写进项目根的路径白名单 ────────────────────────────────
 [merge]
@@ -134,7 +115,6 @@ include = [
   ".env",
   "config",
   "data/zkai.db",
-  "data/burn_state.json",
   "data/rate_limits.json",
 ]
 
@@ -180,17 +160,9 @@ glob = "config/providers.yaml"
 # 匹配 `env: SENSENOVA_API_KEY` 与 `env_var: ${NAME}` 两种写法
 pattern = '''(?m)^\s*-?\s*env(?:_var)?\s*:\s*(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))\s*$'''
 
-[[env_audit.consumers]]
-glob = "config/burner.yaml"
-pattern = '''(?m)^\s*-\s*([A-Z][A-Z0-9_]{2,})\s*$'''
-section = "only"
 
 # only: 有时写成逗号连接的单行而不是列表（本项目就是这样）。
 # split 让 pattern 抓到的整串按逗号/分号/空白再切开，否则一个键都认不出来。
-[[env_audit.consumers]]
-glob = "config/burner.yaml"
-pattern = '''(?m)^\s*only\s*:\s*["']?([A-Z0-9_,\s;]+)["']?\s*$'''
-split = ",; \t"
 
 # 框架式读取：这几个键不由 os.environ.get 读，而是 pydantic-settings 按字段名
 # 取值 / 启动自检时提到变量名。静态扫不到，但不声明就会被误判成死键——而

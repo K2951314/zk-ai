@@ -220,7 +220,7 @@ models:
   #   「DeepSeek V4.1 Flash 正式上线，**Model ID：deepseek-flash**」
   # 所以 V4.1 Flash 的正确 id 是 **`deepseek-flash`**，不是 `deepseek-v4.1-flash`。
   # 目录里那个 `deepseek-v4.1-flash` 是**陈旧条目**（403 套餐无权限），别用。
-  # 实测：deepseek-flash 200 OK（首次 429 是消耗器抢 tpm，重试即通）。
+  # 实测：deepseek-flash 200 OK（首次 429 是抢 tpm，重试即通）。
   #
   # 另：`deepseek-v4-pro` 将于 **2026-10-08 下线**，过渡期内平台把它**自动
   # 重定向到 deepseek-flash**。本配置没用 v4-pro，无需动作。

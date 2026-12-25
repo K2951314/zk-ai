@@ -24,6 +24,8 @@ from tests.conftest import (
     make_provider,
 )
 
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
+
 
 # --------------------------------------------------------------------------- #
 # Cost accounting: must bill the deployment that actually served the request
@@ -1886,169 +1888,6 @@ def _forbid_write(*_args):
 
 
 # --------------------------------------------------------------------------- #
-# 积分消耗器（/admin/burner*）
-# --------------------------------------------------------------------------- #
-BURNER_HEADERS = {"X-Admin-Token": "test-admin-token"}
-
-
-@pytest.fixture
-def burner_files(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """隔离消耗器的账本与配置，绝不碰真实 data/ 与 config/。"""
-    import app.api.admin as admin_module
-
-    state = tmp_path / "burn_state.json"
-    config = tmp_path / "burner.yaml"
-    monkeypatch.setattr(admin_module.burner, "_burner_paths", lambda: (state, config))
-    return state, config
-
-
-def _seed(state, config) -> None:
-    state.write_text(json.dumps({
-        "saved_at": "2026-09-24 13:00:00",
-        "rate_in": 830.0, "rate_out": 2500.0, "safety_margin": 0.45,
-        "accounts": {
-            "K2": {"events": [[0, 500.0]], "credits_total": 900.0, "target": 8.0,
-                   "anchor_ts": 0.0, "week_anchor_ts": 0.0},
-        },
-        "keys": {"K2": {"ok": 10, "fail": 1, "rate_limited": 2,
-                        "tokens_in": 1000, "tokens_out": 2000}},
-    }), encoding="utf-8")
-    config.write_text("model: sensenova-6.8-flash-lite\nrate_out: 2500\n", encoding="utf-8")
-
-
-async def test_burner_snapshot_returns_config_and_accounts(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.get("/zkadmin/burner", headers=BURNER_HEADERS)
-    assert r.status_code == 200
-    body = r.json()
-    assert body["config"]["model"] == "sensenova-6.8-flash-lite"
-    assert body["flash_lite_ok"] is True
-    assert body["ledger"]["rate_out"] == 2500.0
-    assert len(body["accounts"]) == 1
-    acct = body["accounts"][0]
-    assert acct["name"] == "K2"
-    assert acct["credits_total"] == 900.0
-    assert acct["ok"] == 10
-
-
-async def test_burner_snapshot_tolerates_a_half_written_ledger(api, burner_files) -> None:
-    """账本由消耗器每分钟落盘，读到半行必须显示空表而不是 500。"""
-    client, _ = api
-    state, config = burner_files
-    state.write_text('{"accounts": {"K2": {"even', encoding="utf-8")
-    config.write_text("model: sensenova-6.8-flash-lite\n", encoding="utf-8")
-    r = await client.get("/zkadmin/burner", headers=BURNER_HEADERS)
-    assert r.status_code == 200
-    assert r.json()["accounts"] == []
-
-
-async def test_burner_snapshot_without_any_files(api, burner_files) -> None:
-    client, _ = api
-    r = await client.get("/zkadmin/burner", headers=BURNER_HEADERS)
-    assert r.status_code == 200
-    body = r.json()
-    assert body["accounts"] == []
-    assert any("还没" in w or "从未" in w for w in body["warnings"])
-
-
-async def test_burner_save_config_round_trips(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"concurrency": 96, "safety_margin": 0.5})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["config"]["concurrency"] == 96
-    assert body["config"]["safety_margin"] == 0.5
-    # 真的落盘了，且没把原有的 model / rate_out 两行冲掉
-    text = config.read_text(encoding="utf-8")
-    assert "concurrency: 96" in text
-    assert "safety_margin: 0.5" in text
-    assert "model: sensenova-6.8-flash-lite" in text
-    assert "rate_out: 2500" in text
-
-
-async def test_burner_save_config_rejects_a_non_flash_lite_model(api, burner_files) -> None:
-    """烧错模型 = 直接吃 kimi-k3 的通用池积分，必须在入口就拦死。"""
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"model": "kimi-k3"})
-    assert r.status_code == 400
-    err = r.json()["detail"]["error"]
-    assert err["type"] == "burner_config_invalid"
-    assert "Flash-lite" in err["message"]
-    # 磁盘没被改坏
-    assert "kimi-k3" not in config.read_text(encoding="utf-8")
-
-
-async def test_burner_save_config_rejects_unknown_key(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"not_a_flag": 1})
-    assert r.status_code == 400
-    assert "not_a_flag" not in config.read_text(encoding="utf-8")
-
-
-async def test_burner_save_config_rejects_out_of_range_margin(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"safety_margin": 1.5})
-    assert r.status_code == 400
-    assert "safety_margin" in r.json()["detail"]["error"]["message"]
-
-
-async def test_burner_save_requests_a_restart_by_default(api, burner_files) -> None:
-    """消耗器只在自己启动时读配置，所以保存必须顺带请求重启，否则这次保存对
-    运行中的实例无效。"""
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"concurrency": 96})
-    assert r.status_code == 200
-    assert (state.parent / "burner_restart.request").exists()
-    assert r.json()["restart_pending"] is True
-
-
-async def test_burner_save_can_skip_the_restart(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config?restart=false", headers=BURNER_HEADERS,
-                         json={"concurrency": 96})
-    assert r.status_code == 200
-    assert not (state.parent / "burner_restart.request").exists()
-
-
-async def test_burner_rejects_config_without_asking_for_a_restart(api, burner_files) -> None:
-    """校验失败的保存不该留重启信——否则托盘会为一个没发生的改动重启 burner。"""
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    r = await client.put("/zkadmin/burner/config", headers=BURNER_HEADERS,
-                         json={"model": "kimi-k3"})
-    assert r.status_code == 400
-    assert not (state.parent / "burner_restart.request").exists()
-
-
-async def test_burner_endpoints_require_admin(api, burner_files) -> None:
-    client, _ = api
-    state, config = burner_files
-    _seed(state, config)
-    assert (await client.get("/zkadmin/burner")).status_code in (401, 403)
-    assert (await client.put("/zkadmin/burner/config", json={"concurrency": 8})).status_code in (401, 403)
-
-
-# --------------------------------------------------------------------------- #
 # token 闸（ZKAI_MAX_INPUT_TOKENS）
 # --------------------------------------------------------------------------- #
 
@@ -2270,7 +2109,7 @@ async def test_hot_swap_sets_the_front_model(api) -> None:
     response = await client.post(
         "/zkadmin/aliases",
         json=_alias_body(front_model="fake-smart"),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert response.status_code == 200, response.text
     alias = harness.container.router.aliases.get("zk-test")
@@ -2287,14 +2126,14 @@ async def test_alias_update_preserves_omitted_runtime_fields(api) -> None:
             pin_first=True,
             fallback_to_local=True,
         ),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert first.status_code == 200, first.text
 
     second = await client.post(
         "/zkadmin/aliases",
         json=_alias_body(),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert second.status_code == 200, second.text
     alias = harness.container.router.aliases.get("zk-test")
@@ -2306,7 +2145,7 @@ async def test_alias_update_preserves_omitted_runtime_fields(api) -> None:
     cleared = await client.post(
         "/zkadmin/aliases",
         json=_alias_body(front_model=None, pin_first=False, fallback_to_local=False),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert cleared.status_code == 200, cleared.text
     alias = harness.container.router.aliases.get("zk-test")
@@ -2322,7 +2161,7 @@ async def test_front_model_outside_targets_is_rejected(api) -> None:
     response = await client.post(
         "/zkadmin/aliases",
         json=_alias_body(front_model="nope-model"),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert response.status_code == 400
     body = response.json()
@@ -2337,7 +2176,7 @@ async def test_front_model_round_trips_to_models_yaml(api, tmp_path) -> None:
     await client.post(
         "/zkadmin/aliases",
         json=_alias_body(front_model="fake-smart"),
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     text = (tmp_path / "models.yaml").read_text(encoding="utf-8") \
         if (tmp_path / "models.yaml").exists() else None
@@ -2357,7 +2196,7 @@ async def test_verify_reports_a_working_model(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["fake-model"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -2378,7 +2217,7 @@ async def test_verify_catches_the_entitlement_trap(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["deepseek-v4.1-flash"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200
     got = r.json()["results"][0]
@@ -2397,7 +2236,7 @@ async def test_verify_catches_a_hanging_model(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["z-ai/glm-5.3"], "timeout_seconds": 0.3},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200
     got = r.json()["results"][0]
@@ -2415,7 +2254,7 @@ async def test_verify_catches_an_upstream_not_found(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["moonshotai/kimi-k3"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.json()["results"][0]["verdict"] == "not_found"
 
@@ -2436,7 +2275,7 @@ async def test_verify_catches_a_model_listed_but_not_served(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["moonshotai/Kimi-K3.1-Pro"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200
     got = r.json()["results"][0]
@@ -2449,7 +2288,7 @@ async def test_verify_rejects_unknown_provider(api) -> None:
     client, _harness = api
     r = await client.post(
         "/zkadmin/providers/nope/models/verify",
-        json={"models": ["x"]}, headers=BURNER_HEADERS,
+        json={"models": ["x"]}, headers=ADMIN_HEADERS,
     )
     assert r.status_code == 404
 
@@ -2461,7 +2300,7 @@ async def test_verify_honours_the_limit(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["a", "b", "c", "d"], "limit": 2, "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.json()["checked"] == 2
 
@@ -2477,7 +2316,7 @@ async def test_verify_accepts_an_id_absent_from_the_catalogue(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["moonshotai/kimi-k3.1-pro"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200, r.text
     got = r.json()["results"][0]
@@ -2533,7 +2372,7 @@ async def test_verify_probe_gives_a_real_token_budget(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["fake-model"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200, r.text
     assert r.json()["results"][0]["ok"] is True
@@ -2554,7 +2393,7 @@ async def test_verify_rotates_to_the_next_key_after_a_429(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["m1"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -2571,7 +2410,7 @@ async def test_verify_spreads_models_across_accounts(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["a", "b", "c"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     assert r.json()["usable"] == 3
     creds = [c["credential_id"] for c in harness.adapter.calls]
@@ -2593,7 +2432,7 @@ async def test_verify_shared_tpm_429_stops_sweeping_and_does_not_block_next_mode
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["deepseek-flash", "sensenova-6.9-flash"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     body = r.json()
     assert body["usable"] == 1
@@ -2616,7 +2455,7 @@ async def test_verify_all_keys_rate_limited_is_not_a_model_verdict(api) -> None:
     r = await client.post(
         "/zkadmin/providers/fake/models/verify",
         json={"models": ["m1"], "timeout_seconds": 5},
-        headers=BURNER_HEADERS,
+        headers=ADMIN_HEADERS,
     )
     body = r.json()
     assert body["usable"] == 0

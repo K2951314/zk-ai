@@ -22,8 +22,6 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api import (
     admin,
-    agent,
-    burner_log,
     chat,
     events,
     health,
@@ -146,18 +144,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.admin_enabled and not admin_active:
         logger.error(
             "远程部署（配置了 public_base_url / exposure=server）但未设置 "
-            "ZKAI_ADMIN_TOKEN：admin 管理面与消耗器日志已拒绝挂载，控制台会 404。"
+            "ZKAI_ADMIN_TOKEN：admin 管理面已拒绝挂载，控制台会 404。"
             "要恢复：在 .env 里设置 ZKAI_ADMIN_TOKEN 后重启网关。"
         )
-    # 以下四个 router 同属 admin 令牌域：/zkadmin/agent/*、/zkadmin/events/*
-    # 的 routes 内部还会按 ZKAI_AGENT_ENABLED / ZKAI_EVENTS_ENABLED 自行 404，
-    # 消耗器日志 SSE 的 router 自身挂了 require_admin_query——但「挂载与否」
-    # 的最终闸在这里，防的就是「依赖放行了但面不该存在」。
     if admin_active:
-        app.include_router(agent.router)
         app.include_router(events.router)
         app.include_router(admin.router)
-        app.include_router(burner_log.router)
 
     @app.get("/", include_in_schema=False)
     async def root() -> dict:
@@ -168,7 +160,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "docs": "/docs",
             "health": "/health",
             "console": "/ui",
-            "agent": "/ui/agent",
             "models": "/v1/models",
             "chat_completions": "/v1/chat/completions",
             "messages": "/v1/messages",

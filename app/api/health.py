@@ -35,10 +35,9 @@ async def health(container: ContainerDep) -> dict:
         "version": container.settings.version,
         "environment": container.settings.environment,
         "uptime_seconds": round(container.uptime(), 2),
-        # 部署形态：客户端接入面板与消耗器页都按这一块分流（本机写入 vs 公网调用）。
+        # 部署形态：客户端接入面板按这一块分流（本机写入 vs 公网调用）。
         # is_remote 是核心判据——控制台据此决定要不要把 127.0.0.1 的配置抄给用户。
-        # 2026-11-08 审查：这里曾经带出 listen 与四个绝对路径（burner_log_path /
-        # burner_state_path / config_dir / data_dir）——/health 是控制台有意
+        # 2026-11-08 审查：这里曾经带出 listen 与绝对路径（config_dir / data_dir）——/health 是控制台有意
         # 不带令牌读的端点（Caddy 白名单），公网部署时等于把文件系统布局送出去。
         # 需要路径真相的地方走 /zkadmin/chatgpt 的 deploy 段（在令牌之后）。
         "deploy": {
@@ -65,7 +64,6 @@ async def health(container: ContainerDep) -> dict:
                 container.config.retry.max_credentials_per_deployment
             ),
             "max_total_attempts": container.config.retry.max_total_attempts,
-            "agent_enabled": container.settings.agent_enabled,
             "events_enabled": container.settings.events_enabled,
         },
         # 有几个模型**此刻真的能接活**：部署未被冷却/隔离，且其供应商至少

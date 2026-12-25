@@ -17,14 +17,11 @@ router = APIRouter(tags=["web"])
 
 _WEB = Path(__file__).resolve().parent.parent / "web"
 _INDEX = _WEB / "index.html"
-_AGENT = _WEB / "agent.html"
 _EVENTS = _WEB / "events.html"
-_TASKSPACES = _WEB / "taskspaces.html"
-_MODELS = _WEB / "models.html"
 
 #: CSS/JS companions for ``index.html`` (split out so the browser can cache them
 #: independently and the HTML shell stays under 1k lines).
-#: ``common.js`` 是独立页（agent/events/taskspaces/models）的共享外壳：
+#: ``common.js`` 是独立页（events）的共享外壳：
 #: 令牌管理 + 带 401 识别的 api + 登录兜底（2026-11-08 手机远控 M1）。
 #: ``tokens.css`` 是全站唯一设计 token 源，五个页面用 @import 引用它
 #: （2026-11-11），所以必须和 console.css 一样走同源 no-store 路由。
@@ -54,21 +51,6 @@ async def console() -> HTMLResponse:
     return HTMLResponse(html, headers=_NO_STORE)
 
 
-# IMPORTANT: /ui/agent must be registered BEFORE /ui/{asset},
-# otherwise FastAPI matches it as asset="agent" and 404s.
-@router.get("/ui/agent", include_in_schema=False, response_class=HTMLResponse)
-async def agent_console() -> HTMLResponse:
-    """The ZK-Agent task console (single-file vanilla JS)."""
-    try:
-        html = _AGENT.read_text(encoding="utf-8")
-    except OSError as exc:  # pragma: no cover - file ships with the package
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"error": {"message": "Agent 任务台页面文件缺失"}},
-        ) from exc
-    return HTMLResponse(html, headers=_NO_STORE)
-
-
 @router.get("/ui/events", include_in_schema=False, response_class=HTMLResponse)
 async def events_console() -> HTMLResponse:
     """事件流页面：看得见「什么信号进来了、派给了谁、结论是什么」。
@@ -82,39 +64,6 @@ async def events_console() -> HTMLResponse:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": {"message": "事件流页面文件缺失"}},
-        ) from exc
-    return HTMLResponse(html, headers=_NO_STORE)
-
-
-@router.get("/ui/taskspaces", include_in_schema=False, response_class=HTMLResponse)
-async def taskspace_console() -> HTMLResponse:
-    """任务空间页面：每个任务一个文件夹，看得见进度、能打开目录。
-
-    与其它页面一样只发静态外壳；任务数据走 ``/zkadmin/agent/taskspaces``，
-    仍由 ``require_admin`` 保护。
-    """
-    try:
-        html = _TASKSPACES.read_text(encoding="utf-8")
-    except OSError as exc:  # pragma: no cover - file ships with the package
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"error": {"message": "任务空间页面文件缺失"}},
-        ) from exc
-    return HTMLResponse(html, headers=_NO_STORE)
-
-
-@router.get("/ui/models", include_in_schema=False, response_class=HTMLResponse)
-async def models_console() -> HTMLResponse:
-    """模型与价格页面：每个工具能调哪些模型、分别什么价（来源逐条标明）。
-
-    数据走 ``/zkadmin/agent/model-inventory``，仍由 ``require_admin`` 保护。
-    """
-    try:
-        html = _MODELS.read_text(encoding="utf-8")
-    except OSError as exc:  # pragma: no cover - file ships with the package
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"error": {"message": "模型与价格页面文件缺失"}},
         ) from exc
     return HTMLResponse(html, headers=_NO_STORE)
 

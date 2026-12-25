@@ -186,7 +186,7 @@ def _os_has(name: str) -> bool:
 # --------------------------------------------------------------------------- #
 # 事件规则（config/events.yaml）
 # --------------------------------------------------------------------------- #
-#: 判断「skill 装了没有」时按顺序找的目录。跟 `cli_tools.yaml` 的 codex 一致：
+#: 判断「skill 装了没有」时按顺序找的目录：
 #: codex 只读 ``~/.codex/skills``，claude 读 ``~/.claude/skills``。
 _SKILL_ROOTS = ("~/.codex/skills", "~/.claude/skills", "~/.agents/skills", "~/.catpaw/skills")
 
@@ -213,7 +213,7 @@ def _check_events_rules(
     输出看起来同样像模像样，运营者以为它是按 SOP 办的。这跟「规则写进文档 ≠ 会执行」
     是同一条教训：**引用必须被机器校验，不能靠人记得**。
 
-    同时检查 ``to`` 对应的执行体角色是否可用、``cwd`` 是否存在——这两个出错
+    同时检查 ``cwd`` 是否存在——出错
     的症状分别是「事件永远停在 received」和「worker 判工作目录越界」，都很隐蔽。
     """
     config_dir = repo_root / "config"
@@ -236,14 +236,6 @@ def _check_events_rules(
         warnings.append(f"[事件规则] {rule_file.name} 里一条规则都没有：所有事件都会以 dropped 落库")
         return
 
-    try:
-        from app.services.agent.cli.registry import load_cli_registry
-
-        app_config = load_app_config()
-        available_roles = set(load_cli_registry(app_config.settings).known_roles())
-    except Exception as exc:  # 执行体花名册读不出来不能挡住其他检查
-        logger.warning("执行体花名册读取失败，跳过角色校验：%s", exc)
-        available_roles = set()
 
     for rule in ruleset.rules:
         if rule.skill and not _skill_exists(rule.skill):
@@ -251,12 +243,6 @@ def _check_events_rules(
                 f"[事件规则] 规则 {rule.name!r} 引用的 skill {rule.skill!r} 本机不存在"
                 f"（找过 {'、'.join(_SKILL_ROOTS)}）——派出去后 Agent 会自由发挥，"
                 "结论不可复现"
-            )
-        if rule.to and available_roles and rule.to not in available_roles:
-            errors.append(
-                f"[事件规则] 规则 {rule.name!r} 的 to={rule.to!r} 不是可用执行体角色"
-                f"（可用：{'、'.join(sorted(available_roles)) or '无'}）"
-                "——这条规则永远卡在 received"
             )
         if rule.cwd and rule.cwd not in (".", "./"):
             target = Path(rule.cwd)

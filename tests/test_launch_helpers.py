@@ -81,7 +81,7 @@ def test_env_from_file_reads_plain_and_quoted(tmp_path: Path, monkeypatch) -> No
 
 def test_console_url_puts_token_in_query_only_when_known() -> None:
     assert open_console.console_url(port=9000) == "http://127.0.0.1:9000/ui"
-    assert open_console.console_url(path="ui/agent", port=9000) == "http://127.0.0.1:9000/ui/agent"
+    assert open_console.console_url(path="ui/events", port=9000) == "http://127.0.0.1:9000/ui/events"
     with_token = open_console.console_url(port=9000, token="t0p-secret")
     assert with_token == "http://127.0.0.1:9000/ui?token=t0p-secret"
 
@@ -122,10 +122,7 @@ def test_open_console_reads_port_and_token_from_env(tmp_path: Path, monkeypatch)
 def test_tray_pattern_matches_only_its_mode() -> None:
     gateway = re.compile(_tray_pattern("gateway"))
     assert gateway.search(r"pythonw scripts\tray_launcher.py gateway")
-    assert not gateway.search(r"pythonw scripts\tray_launcher.py burner")
-    burner = re.compile(_tray_pattern("burner"))
-    assert burner.search("python scripts/tray_launcher.py burner")
-    assert not burner.search("python scripts/tray_launcher.py gateway")
+    assert not gateway.search(r"pythonw scripts\tray_launcher.py other")
 
 
 def test_main_stops_previous_tray_before_spawning(monkeypatch, tmp_path: Path) -> None:

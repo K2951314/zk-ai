@@ -1,8 +1,8 @@
-"""控制台 / Agent 页面的汉化守卫。
+"""控制台页面的汉化守卫。
 
 前端是 vanilla JS，没有组件库也没有 i18n 框架——文案散落在 HTML
 与模板字符串里。``index.html`` 已拆出 ``console.css`` / ``console.js``（同源提供），
-但 ``agent.html`` 等独立页仍是单文件。这个测试的目的不是「全面翻译」，
+独立页仍是单文件。这个测试的目的不是「全面翻译」，
 而是**守住底线**：以后新增或改动视图时，不要把英文 UI 文案带回来。
 
 白名单保留的内容：
@@ -225,7 +225,7 @@ def test_console_keeps_untouched_dom_contract() -> None:
     """结构重构不能动 JS 依赖的钩子：视图 id、弹窗容器、导航 data-view。"""
     text = _html("index.html")
     for view in ("view-overview", "view-pool", "view-requests", "view-usage", "view-models",
-                 "view-events", "view-agent"):
+                 "view-events"):
         assert f'id="{view}"' in text, f"视图 {view} 必须保留"
     for modal in (
         "model-modal", "alias-modal", "limits-modal", "market-modal",
@@ -278,54 +278,10 @@ def test_server_status_line_does_not_depend_on_admin_calls() -> None:
     assert "网关连不上" in html
 
 
-def test_burner_view_has_log_and_reconcile_cards() -> None:
-    """消耗器页必须同时有实时日志与账号核对两块，且都有 DOM 挂点。
-
-    2026-10-07 改造：账本校准表格已合并到主窗口账表格（每行内联可编辑），
-    rec-table 不再存在；rec-btn-diff / rec-btn-apply 移到主表格下方。
-    2026-10-08 改造：费率校准卡片与 only 复选框已删除（过时），启停切换按钮加入。
-    """
-    html = _html("index.html")
-    for hook in ("bl-log", "bl-state", "bl-follow", "bl-copy", "bl-clear",
-                 "rec-btn-diff", "rec-btn-apply", "btn-burner-toggle"):
-        assert f'id="{hook}"' in html, f"挂点 {hook} 必须保留"
-    # 已删除的过时挂点不应存在
-    for gone in ("rec-only", "cal-actual", "cal-account", "cal-btn", "cal-adopt"):
-        assert f'id="{gone}"' not in html, f"过时挂点 {gone} 应已删除"
-    # 主表格行内联可编辑：rec-in class 的 input 必须存在
-    assert 'class="rec-in"' in html or "class='rec-in'" in html, "主表格必须有可编辑 input（rec-in）"
-    # SSE + 降级：EventSource 断了要能自动重连，且轮询兜底
-    assert "EventSource" in html
-    assert "/zkadmin/burner/log/stream" in html
-    assert "/zkadmin/burner/log/tail" in html
-    # 核对走「预演 -> 确认 -> 落盘」三步，不能让一次手滑直接写账本
-    # console.js 里写 api("/admin/burner/reconcile")，api() 运行时替换为 /zkadmin/
-    assert "/admin/burner/reconcile" in html
-
-
-def test_burner_account_names_are_shortened() -> None:
-    """消耗器页的账号名必须用简称（S_02）而不是全名（SENSENOVA_API_KEY_02）。
-
-    全名 23 字符在表格里挤掉有用信息空间。简称 4 字符，title 属性保留全名
-    供鼠标悬停查看。后端 ``_resolve_account_name`` 把简称还原成全名查账本。
-    """
-    js = _script(_html("index.html"))
-    assert "function sName(" in js, "sName 函数必须存在"
-    # 正则要把 SENSENOVA_API_KEY_02 变成 S_02、SENSENOVA_API_KEY 变成 S_01
-    assert "S_" in js
-    # placeholder 不得再出现过期的 _10（已改名到 _01）
-    assert "SENSENOVA_API_KEY_10" not in js, "KEY_10 已改名到 _01，placeholder 不该再出现"
 
 
 def test_console_js_has_no_duplicate_top_level_declarations() -> None:
-    """同一顶层 const/let/function 不许声明两次——重复声明会让整段脚本中止。
-
-    2026-10-05 真机翻车：我给消耗器页加 BURNER_GROUPS 分组时漏看了文件里
-    已有同名声明，`Identifier 'BURNER_GROUPS' has already been declared`
-    使整个 <script> 中止，控制台连接状态永远停在「未连接」、登录框也永不弹出。
-    **所有现役测试都没抓到它**——中文扫描只看文案，DOM 契约只看 id，
-    只有浏览器真跑 JS 才暴露。所以在这里用「顶层声明唯一性」静态兜住。
-    """
+    """同一顶层 const/let/function 不许声明两次——重复声明会让整段脚本中止。"""
     js = _script(_html("index.html"))
     seen: dict[str, str] = {}
     for decl in re.finditer(r"^(?:const|let|function)\s+([A-Za-z_$][\w$]*)", js, re.M):
@@ -341,7 +297,7 @@ def test_mobile_layout_has_a_real_information_architecture() -> None:
     """手机上不能只是「桌面仪表盘被撞窄」。
 
     改造前的实测（iPhone 390px）：侧边导航变成顶部横滑、凭证池表格 1171px 宽、
-    消耗器页 4331px 高。所以要求三件事同时成立：底部 Tab（挤指可及）、
+    长页面几千 px 高。所以要求三件事同时成立：底部 Tab（挤指可及）、
     表格卡片化（不再横拖）、长页面手风琴（一次只展开一节）。
     """
     html = _html("index.html")
@@ -355,7 +311,7 @@ def test_mobile_layout_has_a_real_information_architecture() -> None:
     # 手风琴
     assert "function accordionSections(" in html
     assert '"msec"' in html
-    # 底部 Tab 要四个（总览 / 模型 / 消耗器 / 更多），其余收进抽屉
+    # 底部 Tab 要四个（总览 / 模型 / 凭据 / 更多），其余收进抽屉
     assert '{ view: "more"' in html, "\u5176\u4f59\u5165\u53e3\u6536\u8fdb\u62bd\u5c49\uff08more\uff09"
 
 
@@ -397,14 +353,6 @@ def test_mobile_time_shows_the_date_when_it_is_not_today() -> None:
     assert "sameDay" in html
     assert "opts.month" in html and "sameDay" in html
 
-
-def test_agent_page_keeps_untouched_dom_contract() -> None:
-    """Agent 页面同样：交互钩子一个都不能少。"""
-    text = _html("agent.html")
-    for hook in ("modelSel", "cancelBtn", "newBtn", "refreshBtn",
-                 "sessionList", "stream", "taskInput", "composer",
-                 "sendBtn", "wsChip", "empty"):
-        assert f'id="{hook}"' in text, f"钩子 {hook} 必须保留"
 
 
 def test_report_page_is_self_contained_and_explains_the_division() -> None:
@@ -501,16 +449,10 @@ def test_console_links_to_the_report_page() -> None:
     assert 'href="/ui/report"' not in text, "体检已改为内置视图，不再用 a 跳转"
 
 
-def test_console_embeds_agent_and_events_instead_of_new_tabs() -> None:
-    """Agent 任务台与事件流是**内置视图**（右侧内容区 iframe），不另开标签页。
-
-    2026-11-02 运营者反馈：「不用其它标签打开，直接在右侧显示不行吗？
-    包括 agent 工作台也一样」。所以旧写法
-    ``<a href="/ui/agent" target="_blank">`` 已废弃 —— 独立路由仍保留
-    （直接访问、外部链接、iframe 源都靠它），但控制台入口必须走 data-view。
-    """
+def test_console_embeds_events_instead_of_new_tabs() -> None:
+    """事件流是**内置视图**（右侧内容区 iframe），不另开标签页。"""
     text = _raw_html("index.html")
-    for view in ("agent", "events"):
+    for view in ("events",):
         assert f'data-view="{view}"' in text, f"侧栏该有「{view}」内置入口"
         assert f'id="view-{view}"' in text, f"缺 {view} 的视图容器，switchView 会切不过去"
         # 旧的另开标签页写法必须清掉，否则两个入口并存、行为不一致
@@ -521,7 +463,7 @@ def test_embedded_views_build_their_frame_only_once() -> None:
     """iframe 不能每次刷新都重建。
 
     控制台每 10 秒自动 refresh()，而 refresh() 会调当前视图的 loader。
-    如果 loader 每次都重建 iframe，Agent 正在跑的会话会被反复重置 ——
+    如果 loader 每次都重建 iframe，页面现场会被反复重置 ——
     这是把页面塞进 iframe 时最容易踩的坑，所以单独守一条。
     """
     js = _html("index.html")
@@ -530,54 +472,6 @@ def test_embedded_views_build_their_frame_only_once() -> None:
     assert "EMBED_VIEWS" in js, "内嵌视图要单独成集合，否则主区 padding 判断会漏"
     assert "embed-view" in js, "切到内嵌视图时主区要去 padding"
 
-
-def test_assistant_markdown_is_rendered_not_dumped_as_text() -> None:
-    """模型回的是 Markdown，必须渲染成表格/列表/代码块，不能原样塞进 div。
-
-    2026-11-02 运营者反馈：助手消息里的表格显示成「一整段竖线」。
-    根因不是模型写错了，是前端只做了 ``esc()`` 就塞进 ``<div>`` ——
-    div 折叠换行，``| 角色 | 执行体 |`` 于是糊成一坨，人根本读不了。
-    """
-    text = _html("agent.html")
-    assert "function md(" in text, "缺 Markdown 渲染器"
-    assert "function mdTable(" in text and "function mdInline(" in text
-    # 助手正文必须过 md()
-    assert 'class="md">${md(m.content)}' in text
-    assert '<div>${esc(m.content || "")}</div>' not in text, "助手正文又退回纯文本了"
-    # 渲染产物用到的样式必须真的定义了，否则表格出来是没边框的一堆字
-    for css in (".md table {", ".md pre.md-code {", ".md blockquote {", ".md code {"):
-        assert css in text, f"缺少 {css}"
-    # 安全前提：先 esc 再解析，模型输出里夹带的 HTML 不能变成可执行结构
-    assert "mdInline(esc(" in text, "行内渲染必须先转义再解析"
-
-
-def test_agent_page_supports_session_deep_link() -> None:
-    """``?session=<id>`` 直达某个会话。
-
-    事件中台的设计里有一条「点开任何一件任务，能直接跳到当时 Agent 干活的
-    那个会话」—— 没有这个参数就实现不了，只能让人自己在列表里翻。
-    """
-    text = _html("agent.html")
-    assert 'new URLSearchParams(location.search).get("session")' in text
-    assert "if (wanted) openSession(wanted);" in text
-
-
-def test_agent_page_renders_spawn_cards_in_chinese() -> None:
-    """子任务派发的卡片必须有，且保持中文 + 单文件零依赖。
-
-    spawn_subagent 是唯一不走审批卡的工具（它的 display 里没有 diff/command），
-    所以前端必须认 `d.tool === "spawn_subagent"` 单独渲染——否则子任务结论会
-    掉进通用 tool 分支，用户看到的是一堵 <pre>。
-    """
-    text = _html("agent.html")
-    assert 'd.tool === "spawn_subagent"' in text, "spawn 卡片分支不能少"
-    assert "派生子任务" in text and "查看子会话" in text
-    # 子会话进度透传也要有对应分支，否则父页面完全看不到子在干什么
-    assert 'case "child_event":' in text
-    assert "childEventLabel" in text
-    # 新样式必须真的定义了（少了就是渲染出来一坨没样式的原文）
-    for css in (".spawn-body {", ".linklike {"):
-        assert css in text, f"缺少 {css}"
 
 
 def test_wide_tables_keep_actions_reachable_without_scrolling() -> None:
@@ -656,18 +550,7 @@ def test_page_has_no_external_assets(page: str) -> None:
 
 
 def test_all_page_js_lives_inside_the_script_tag() -> None:
-    """所有 JS 必须在 <script> 里，<script> 里必须真的有个函数定义。
-
-    2026-09-24 的真实事故：消耗器那 130 行（loadBurner / BURNER_LABELS /
-    saveBurnerConfig…）被拼到了 `</html>` **之后**。浏览器把 </html> 之后的
-    文本当普通 DOM 文本节点，根本不当脚本执行——于是 LOADERS.burner 指向一个
-    从未声明的 loadBurner，进页面就 ReferenceError，整个控制台白屏，
-    只剩一堆看起来像乱码的静态文字。截图放大看半天都看不出来，因为 DOM 里
-    文字确实"在"，只是脚本死了。
-
-    这里用「</html> 之后只剩空白」和「script 块里能匹配到顶层定义」两道断言
-    把这类拼接错误钉死。
-    """
+    """所有 JS 必须在 <script> 里，<script> 里必须真的有个函数定义。"""
     for page in _UI_PAGES:
         raw = _html(page)
         closed = raw.rindex("</html>")
@@ -684,25 +567,6 @@ def test_all_page_js_lives_inside_the_script_tag() -> None:
                 f"{page} 的第 {i} 个 <script> 块里没有任何顶层声明，"
                 "很可能有代码被拼到了标签外面")
 
-
-def test_burner_view_loaders_are_declared_inside_the_script() -> None:
-    """LOADERS.burner 引用的函数必须在同一个 <script> 块里 define。
-
-    这正是上面那次事故的机理：LOADERS 写在块内，loadBurner 写在块外，
-    对象字面量求值时抛 ReferenceError，把后面全部启动代码一起带走。
-    """
-    raw = _html("index.html")
-    block = re.search(r"<script[^>]*>(.*?)</script>", raw, re.DOTALL).group(1)
-
-    # LOADERS 里每个值都必须在这个 script 块内定义
-    loaders = re.search(r"const LOADERS = \{(.*?)\n\};", block, re.DOTALL)
-    assert loaders, "LOADERS 对象没找到"
-    for name in re.findall(r"^\s*(\w+):\s*(\w+)\s*,?\s*$",
-                           loaders.group(1), re.MULTILINE):
-        registered = name[1]
-        assert re.search(rf"^(?:async )?function {registered}\b",
-                         block, re.MULTILINE), (
-            f"LOADERS 引用了 {registered}，但同一 <script> 块里没有它的定义")
 
 
 def test_attention_panel_receives_the_config_block() -> None:
@@ -721,31 +585,6 @@ def test_attention_panel_receives_the_config_block() -> None:
     assert 'b.dataset.fix === "envgap"' in html
     assert 'block.classList.contains("att-fix")' in html
 
-
-def test_every_burner_config_key_has_a_chinese_label() -> None:
-    """控制台表单里每个参数都要有中文名，不许裸奔英文键名。
-
-    2026-09-30 真实发生过：饥饿救济、限流停靠、超时这三批参数是后来加的，
-    BURNER_LABELS 是手写的映射表，加参数的人没同步它——于是运营者在表单里
-    看到的是 ``rate_park_after`` 而不是「限流停靠：连续 429 次数」。
-    修完那次靠的是人工反查；这个测试把反查固化，下次加参数会自动撞上。
-    """
-    from app.services import burner_service
-    from scripts import burn_sensenova
-
-    script = _script(_html("index.html"))
-    labels = re.search(r"BURNER_LABELS = \{(.*?)\n\};", script, re.DOTALL)
-    assert labels, "BURNER_LABELS 没找到"
-    covered = set(re.findall(r'^\s*(\w+):\s*["\x27]', labels.group(1), re.MULTILINE))
-
-    # 会出现在表单里的键 = 表单字段全集（FORM_FIELDS 是后端列出来渲染的顺序）
-    missing = sorted(k for k in burner_service.FORM_FIELDS if k not in covered)
-    assert not missing, f"这些参数在表单里还是英文键名：{missing}"
-
-    # 可热改的键同样该有标签：它们随时可能被加进表单，先备好名字
-    live = set(burner_service.FORM_FIELDS) | set(burn_sensenova._HOT_KEYS)
-    unlabelled = sorted(k for k in live if k not in covered)
-    assert not unlabelled, f"这些可配键没有中文标签：{unlabelled}"
 
 
 def test_the_console_says_whether_config_edits_apply_by_themselves() -> None:

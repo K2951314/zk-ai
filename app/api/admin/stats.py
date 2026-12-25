@@ -18,7 +18,6 @@ async def stats(
 ) -> dict[str, Any]:
     """Token usage, cost estimate, error rates and recent request history."""
     usage = await container.usage_service.summary(days=days)
-    agent_usage = await container.agent_repository.usage_summary()
     event_usage = await container.event_repository.usage_summary()
     return {
         "window_days": days,
@@ -31,7 +30,6 @@ async def stats(
         # requests 表里 deployment_id 全 NULL，不能用它算成功率）。
         "deployments": await container.request_repository.deployment_summary(days=days),
         "subsystems": {
-            "agent": {"enabled": container.settings.agent_enabled, **agent_usage},
             "events": {"enabled": container.settings.events_enabled, **event_usage},
         },
         "error_rates": await container.health_repository.error_rate(minutes=60),

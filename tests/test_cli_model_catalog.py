@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.agent.cli import models as model_discovery
+from app.models import desktop_catalog as model_discovery
 
 
 @pytest.fixture(autouse=True)
@@ -207,24 +207,6 @@ def test_probe_budget_must_not_be_one() -> None:
     )
 
 
-def test_config_snapshot_is_not_a_catalog_claim() -> None:
-    """``cli_tools.yaml`` 的 models 只是离线兜底，不能当"账号真实清单"。
-
-    这条守的是**注释与语义一致**：配置里必须写明它只是兜底，
-    否则下一个人又会以为改 yaml 就能改真实清单（事实是要改桌面端缓存）。
-    """
-    root = Path(__file__).resolve().parent.parent
-    template = root / "config" / "cli_tools.example.yaml"
-    if not template.is_file():  # pragma: no cover - 模板是仓库自带的
-        pytest.skip("没有 cli_tools.example.yaml")
-    text = template.read_text(encoding="utf-8")
-    # 找到 codebuddy 段
-    start = text.index("codebuddy:")
-    block = text[start:start + 4000]
-    assert "兜底" in block or "fallback" in block, (
-        "codebuddy 段的 models 必须注明只是离线兜底，真实清单来自桌面端缓存"
-    )
-
 
 # --------------------------------------------------------------------------- #
 # 落盘实测快照：刷新一次之后，网关重启也不该退回配置快照里的 9 个模型
@@ -233,7 +215,6 @@ def test_probe_snapshot_survives_process_cache_clear(tmp_path, monkeypatch) -> N
     """清掉进程缓存（≈ 网关重启）后，仍要给出上次真测过的清单。
 
     这是「执行体里的模型不对」的直接修复：以前刷新实测只活 10 分钟内存，
-    之后 /executors 就回落到 cli_tools.yaml 里那份手工快照。
     """
     _write_cache(tmp_path, {"models": [
         {"id": "hy4free", "credits": "x0.00", "supportsToolCall": True},

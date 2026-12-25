@@ -39,7 +39,7 @@ class EventRule:
     types: tuple[str, ...] = ()
     #: payload 里的字段做 glob 匹配，全部满足才算命中
     match: dict[str, str] = field(default_factory=dict)
-    #: 执行体角色（cli_tools.yaml 里的 role），不是模型名
+    #: 执行角色名，不是模型名
     to: str = ""
     cwd: str = ""
     skill: str = ""

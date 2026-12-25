@@ -18,7 +18,6 @@ from __future__ import annotations
 # The order does not matter (FastAPI matches by path+method, not registration
 # order), but grouping by domain keeps the import list readable.
 from app.api.admin import (  # noqa: F401  (side-effect: route registration)
-    burner,
     chatgpt,
     models,
     providers,

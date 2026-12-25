@@ -508,7 +508,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
     ``Settings`` is pydantic-settings whose ``env_file`` is the project-root
     ``.env`` -- *live operator config* that carries ``ZKAI_PORT`` /
-    ``ZKAI_PUBLIC_BASE_URL`` / ``ZKAI_EXPOSURE`` / ``ZKAI_BURNER_DIR`` for
+    ``ZKAI_PUBLIC_BASE_URL`` / ``ZKAI_EXPOSURE`` for
     whichever server this machine last talked to. Tests calling
     ``Settings(host=..., port=...)`` with only some fields set were silently
     inheriting the rest, so the suite passed on a dev box and broke after a

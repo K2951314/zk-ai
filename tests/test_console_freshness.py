@@ -1,26 +1,15 @@
-"""控制台「看得见新内容 / 模型显示正确」的守门测试。
-
-背景（2026-11-07 实测）：
-1. ``/ui/*`` 原本不带任何缓存头，浏览器启发式缓存旧 index.html / console.js，
-   运营者重启网关、重新登录后仍看不到刚加的入口与引导。
-2. ``/zkadmin/agent/executors`` 只读 cli_tools.yaml 的手抄模型快照，而 qoder
-   的清单会随账号漂移（Qwen3.8-Flash -> Sonus），面板显示的名字因此是错的。
-
-这里守三条：页面一律 no-store、模型缓存只读不启子进程、列表接口用实时清单。
-"""
+"""控制台页面禁用缓存 + 桌面模型目录缓存只读守门。"""
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.api import agent as agent_api
 from app.api.ui import router as ui_router
-from app.services.agent.cli import models as model_discovery
+from app.models import desktop_catalog as model_discovery
 
 
 def _client() -> httpx.AsyncClient:
@@ -38,8 +27,7 @@ def _client() -> httpx.AsyncClient:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path",
-    ["/ui", "/ui/agent", "/ui/events", "/ui/taskspaces", "/ui/models",
-     "/ui/console.css", "/ui/console.js", "/ui/common.js"],
+    ["/ui", "/ui/events", "/ui/console.css", "/ui/console.js", "/ui/common.js"],
 )
 async def test_console_pages_disable_caching(path: str) -> None:
     """每个页面/脚本都带 no-store，刷新就一定拿到磁盘上的最新版本。"""
@@ -53,7 +41,7 @@ async def test_console_pages_disable_caching(path: str) -> None:
 async def test_console_asset_routing_is_explicit() -> None:
     """白名单只放该放的资源：未知路径 404，唯一 token 源 200 且禁缓存。
 
-    ``tokens.css`` 是五个页面 @import 的公共样式，一旦漏进白名单，
+    ``tokens.css`` 是各页面 @import 的公共样式，一旦漏进白名单，
     整站会静默退回浏览器默认样式——页面能开，但色板全丢。
     """
     async with _client() as client:
@@ -105,53 +93,3 @@ def test_cached_models_expired_returns_empty() -> None:
     assert model_discovery.cached_models("qoder", "qodercli") == []
     model_discovery.clear_cache()
 
-
-# --------------------------------------------------------------------------- #
-# 3. /executors 用实时清单
-# --------------------------------------------------------------------------- #
-
-
-def _registry() -> SimpleNamespace:
-    tool = SimpleNamespace(
-        name="qoder",
-        command="qodercli",
-        model="Qwen3.8-Flash",       # 配置快照：账号里其实已经漂移成 Sonus
-        cost_tier="free",
-        effort="max",
-        context_window=1000000,
-        models=["Qwen3.8-Flash", "DeepSeek-Flash"],
-        free_models=[],
-    )
-    rc = SimpleNamespace(tool="qoder", hint="机械改写")
-    return SimpleNamespace(
-        known_roles=lambda: ["cli-grinder-qoder"],
-        roles={"cli-grinder-qoder": rc},
-        tools={"qoder": tool},
-    )
-
-
-def _container() -> SimpleNamespace:
-    return SimpleNamespace(settings=SimpleNamespace())
-
-
-@pytest.mark.asyncio
-async def test_executors_uses_live_models_when_cache_warm(monkeypatch: Any) -> None:
-    """缓存热时面板显示实时清单，而不是过期的手抄快照。"""
-    monkeypatch.setattr(agent_api, "load_cli_registry", lambda _s: _registry())
-    monkeypatch.setattr(agent_api, "cached_models", lambda _t, _c: ["Sonus", "ds"])
-    data = await agent_api.list_executors(_container())  # type: ignore[arg-type]
-    item = data["executors"][0]
-    assert item["models_source"] == "live"
-    assert [m["id"] for m in item["models"]] == ["Sonus", "ds"]
-
-
-@pytest.mark.asyncio
-async def test_executors_falls_back_to_config_when_cache_cold(monkeypatch: Any) -> None:
-    """缓存冷时用配置快照，但明确标注来源，且不会因此报错。"""
-    monkeypatch.setattr(agent_api, "load_cli_registry", lambda _s: _registry())
-    monkeypatch.setattr(agent_api, "cached_models", lambda _t, _c: [])
-    data = await agent_api.list_executors(_container())  # type: ignore[arg-type]
-    item = data["executors"][0]
-    assert item["models_source"] == "config"
-    assert [m["id"] for m in item["models"]] == ["Qwen3.8-Flash", "DeepSeek-Flash"]
-    assert all(m["free"] for m in item["models"])  # 免费档执行体整条都免费

@@ -93,7 +93,7 @@ def open_console(*, path: str = "ui", port: int | None = None, token: str | None
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="打开网关控制台页面")
-    parser.add_argument("--path", default="ui", help="控制台子路径，如 ui 或 ui/agent")
+    parser.add_argument("--path", default="ui", help="控制台子路径，如 ui 或 ui/events")
     parser.add_argument("--port", type=int, default=None, help="覆盖自动解析出的端口")
     parser.add_argument("--token", default=None, help="管理令牌（默认从 .env 读取）")
     parser.add_argument("--wait", type=float, default=30.0, help="等待端口就绪的秒数")

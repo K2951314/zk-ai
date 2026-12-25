@@ -1,4 +1,4 @@
-"""systemctl 执行与报错解读：网关/消耗器重启共用的一层薄封装。
+"""systemctl 执行与报错解读：网关重启共用的一层薄封装。
 
 为什么要这层：
   1. 裸 ``systemctl`` 走 D-Bus + polkit，**不经过 sudo**，是 ``NoNewPrivileges=true``
@@ -87,7 +87,7 @@ def run_unit_action(
 ) -> dict[str, Any]:
     """执行 ``systemctl <verb> <unit>``，返回 ``{mode, ok, message, command?}``。
 
-    - 默认同步执行：适用于重启**别的**服务（如网关重启消耗器）。
+    - 默认同步执行：适用于重启**别的**服务（如重启别的服务）。
     - ``detached_delay > 0``：延迟 + 分离进程执行，适用于网关重启**自己**——
       否则进程会在 HTTP 响应写完前被 SIGTERM。此时立即返回 ok=True，
       真正的 restart 由分离进程在延迟后发出。

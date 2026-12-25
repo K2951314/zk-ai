@@ -101,7 +101,7 @@
     --shadow-lg: 0 16px 40px rgba(0, 0, 0, .45);
   }
 
-/* 兼容别名：agent / models / taskspaces 历史上叫 --panel*，events 叫 --danger。
+/* 兼容别名：events 页叫 --danger。
    别名指向已有变量，不复制色值；暗色下解析到 :root[data-theme=dark] 的值。 */
 :root {
   --panel: var(--surface);

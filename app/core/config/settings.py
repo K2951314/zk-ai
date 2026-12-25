@@ -7,7 +7,6 @@ on them and every other config sub-module needs ``PROJECT_ROOT``.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
@@ -136,15 +135,6 @@ class Settings(BaseSettings):
 
     config_dir: Path = Path("config")
     data_dir: Path = Path("data")
-    #: 消耗器账本与明细日志的位置。默认与网关数据目录同层（本机部署、
-    #: 托盘启动时 burn_sensenova.py 就写在那里）。
-    #:
-    #: **服务器上必须显式配**：zkai-burner.service 的 ExecStart 用
-    #: --state-file/--log-file 把两者指到 /var/lib/zkai/burner/，比网关的
-    #: ZKAI_DATA_DIR 深一层。不配的话控制台的「账号核对」会去读写一个不存在
-    #: 的文件——运营者以为校准生效了，真正的 burner 却什么都没看到，比没有
-    #: 这个功能更糟。
-    burner_dir: Path | None = None
     database_url: str | None = None
     db_echo: bool = False
 
@@ -253,48 +243,7 @@ class Settings(BaseSettings):
     #: ids pass through unchanged.
     anthropic_default_model: str = "zk-auto"
 
-    # ---- ZK-Agent (batch coding-task runner, /ui/agent) ------------------- #
-    #: Master switch for the ``/admin/agent/*`` surface and the ``/ui/agent`` page.
-    agent_enabled: bool = True
-    #: Root the agent may touch: every path the model passes is resolved and must
-    #: stay inside this tree; ``run_command`` also executes with this cwd.
-    agent_workspace: Path = Path(".")
-    #: Alias (or model id) the agent loop routes through. ``zk-auto`` keeps the
-    #: traffic off the flash-lite dedicated points pool by design.
-    agent_default_model: str = "zk-auto"
-    #: Hard cap of tool-loop steps per task. ``0`` means unlimited (operator's
-    #: call, 2026-11-07): the remaining brakes are the concurrency limit, the
-    #: context compaction and the manual cancel button.
-    agent_max_steps: int = 0
-    #: Sessions allowed to run their loop simultaneously (extra ones queue).
-    agent_max_concurrent: int = 3
-    #: Per-command timeout and output cap for ``run_command``.
-    agent_command_timeout: float = 60.0
-    #: Estimated input tokens above which the transcript gets summarised down.
-    agent_context_token_limit: int = 120_000
-    # ---- ZK-Agent 子任务派发（spawn_subagent）--------------------------- #
-    #: 派发深度上限。根会话 depth=1，子会话=2；子会话的工具箱里根本没有
-    #: spawn_subagent，所以这是硬边界而非软约定。
-    agent_max_depth: int = 2
-    #: 单个父会话同时在跑的子任务数上限（超出时把「并发已满」回给模型，不抛异常）。
-    agent_max_live_children: int = 2
-    #: 全局同时在跑的子任务数上限。子任务走**独立的**信号量，不占
-    #: ``agent_max_concurrent``——否则父持槽等子、子又等着同一个槽，会死锁。
-    #: 真实并发上界 = agent_max_concurrent + 本项。
-    agent_max_children_total: int = 4
-    #: 角色 -> alias 覆盖，JSON 字符串（坏 JSON 静默按默认表走）。
-    #: 例：{"vision": "zk-vision", "coder": "zk-auto"}
-    agent_role_aliases: str = ""
-
-    # ---- 任务空间与统一权限（2026-11-07）-------------------------------- #
-    #: 任务空间：每次委派在 workspace 下开一个独立目录（``.taskspaces/<id>/``），
-    #: 执行体的 cwd 锁在里面，主工作区只读。关掉则沿用旧行为（cwd 由调用方给）。
-    agent_task_space: bool = True
-    #: 网关级权限档：``approval`` 保持两阶段审批；``bypass`` 在**任务空间内**
-    #: 自动放行（不弹审批卡）。任务空间外仍按执行体自己的配置走。
-    agent_permission_mode: str = "approval"
-
-    # ---- 事件中台（自动化调度：/zkadmin/events + scripts/agent_worker.py）---- #
+    # ---- 事件中台（自动化调度：/zkadmin/events）---- #
     #: 总闸。关掉后 /zkadmin/events/* 一律 404，worker 也拉不到活。
     events_enabled: bool = True
     #: 一条事件被认领后多久没交活就退回待认领（秒）。要大于执行体 timeout
@@ -313,21 +262,6 @@ class Settings(BaseSettings):
     #: 事件保留天数（只清已结束的，未结束的永远不清）。
     events_retention_days: int = 90
 
-    @property
-    def resolved_burner_dir(self) -> Path:
-        """消耗器的账本 + 日志目录（ZKAI_BURNER_DIR 覆盖，测试用 tmp_path 隔离）。"""
-        if self.burner_dir is not None:
-            path = Path(self.burner_dir)
-            return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
-        return self.resolved_data_dir
-
-    @property
-    def burner_state_path(self) -> Path:
-        return self.resolved_burner_dir / "burn_state.json"
-
-    @property
-    def burner_log_path(self) -> Path:
-        return self.resolved_burner_dir / "burn_sensenova.log"
 
     # ------------------------------------------------------------------ #
     # 部署形态（公网入口 / 本机 vs 服务器）
@@ -378,31 +312,6 @@ class Settings(BaseSettings):
         return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
     @property
-    def resolved_workspace(self) -> Path:
-        """Agent workspace anchored to the project root (like ``data_dir``)."""
-        path = Path(self.agent_workspace)
-        return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
-
-    def parsed_role_aliases(self) -> dict[str, str]:
-        """``agent_role_aliases`` 的 JSON 解析；坏 JSON / 非对象都回落空 dict。
-
-        解析失败不抛异常：一个写错的环境变量不该让整个 agent 面起不来，
-        此时按 :data:`app.services.agent.roles.DEFAULT_ROLE_ALIASES` 走。
-        """
-        raw = (self.agent_role_aliases or "").strip()
-        if not raw:
-            return {}
-        try:
-            data = json.loads(raw)
-        except (ValueError, TypeError):
-            logger.warning("ZKAI_AGENT_ROLE_ALIASES 不是合法 JSON，已按默认角色表走")
-            return {}
-        if not isinstance(data, dict):
-            logger.warning("ZKAI_AGENT_ROLE_ALIASES 不是 JSON 对象，已按默认角色表走")
-            return {}
-        return {str(k): str(v) for k, v in data.items() if str(k).strip() and str(v).strip()}
-
-    @property
     def resolved_database_url(self) -> str:
         """SQLAlchemy async URL, defaulting to SQLite inside the data directory."""
         if self.database_url:
@@ -441,7 +350,6 @@ RUNTIME_RELOADABLE_FIELDS: frozenset[str] = frozenset(
         "app_name",
         "public_base_url",
         "exposure",
-        "burner_dir",
         "admin_enabled",
         "admin_token",
         "api_token",
@@ -463,17 +371,6 @@ RUNTIME_RELOADABLE_FIELDS: frozenset[str] = frozenset(
         "allow_inline_secrets",
         "strip_reasoning",
         "anthropic_default_model",
-        "agent_enabled",
-        "agent_workspace",
-        "agent_default_model",
-        "agent_max_steps",
-        "agent_command_timeout",
-        "agent_context_token_limit",
-        "agent_max_depth",
-        "agent_max_live_children",
-        "agent_role_aliases",
-        "agent_task_space",
-        "agent_permission_mode",
         "events_enabled",
         "events_claim_timeout",
         "events_max_wait",
@@ -502,7 +399,5 @@ STARTUP_ONLY_FIELDS: frozenset[str] = frozenset(
         "max_request_body_mb",
         "watch_config",
         "watch_config_interval",
-        "agent_max_concurrent",
-        "agent_max_children_total",
     }
 )

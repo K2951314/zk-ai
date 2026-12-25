@@ -443,22 +443,20 @@ def test_stream_idle_timeout_env_still_wins(monkeypatch) -> None:
 def test_previously_dead_keys_are_now_bridged(monkeypatch) -> None:
     """2026-11-19 审查发现的死键：示例文件声明了、桥接表却没登记。
 
-    ``deploy.burner_dir`` 与顶层 ``watch_config`` / ``watch_config_interval``
+    顶层 ``watch_config`` / ``watch_config_interval``
     在 config.example.yaml 里写了注释教运营者改，但 apply_settings_from_yaml
     根本不认——改了静默无效。这里钉住它们现在真的能桥接进 Settings。
     """
-    for name in ("ZKAI_BURNER_DIR", "ZKAI_WATCH_CONFIG", "ZKAI_WATCH_CONFIG_INTERVAL"):
+    for name in ("ZKAI_WATCH_CONFIG", "ZKAI_WATCH_CONFIG_INTERVAL"):
         monkeypatch.delenv(name, raising=False)
     settings = Settings()
     merged = apply_settings_from_yaml(
         settings,
         {
-            "deploy": {"burner_dir": "/var/lib/zkai/burner"},
             "watch_config": False,
             "watch_config_interval": 5.0,
         },
     )
-    assert merged.burner_dir == Path("/var/lib/zkai/burner")
     assert merged.watch_config is False
     assert merged.watch_config_interval == 5.0
 
@@ -508,7 +506,7 @@ def test_every_example_config_key_is_consumed() -> None:
     """config.example.yaml 的每个键都必须有消费方（桥接或 raw 直读）。
 
     死键守卫：示例文件教运营者改的键，若 loader 不桥接、代码也不读，改了
-    就静默无效。deploy.burner_dir / watch_config 正是这么漏掉的。守卫逐键
+    就静默无效。watch_config 正是这么漏掉的。守卫逐键
     核对，新增示例键不登记消费方就红——把「别犯第二次」工具化。
     """
     from app.core.config import _SETTINGS_SECTIONS, RAW_CONSUMED_SECTIONS

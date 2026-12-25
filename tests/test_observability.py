@@ -24,7 +24,6 @@ async def observability_api(fake_adapter) -> AsyncIterator[tuple[httpx.AsyncClie
     config.settings.stream_prefetch_timeout = 3.0
     config.settings.max_input_tokens = 1234
     config.settings.max_request_seconds = 456.0
-    config.settings.agent_enabled = False
     config.settings.events_enabled = True
     config.retry.max_credentials_per_deployment = 7
     config.retry.max_total_attempts = 9
@@ -88,9 +87,6 @@ async def test_stats_breaks_down_results_by_client_agent(observability_api) -> N
 
 async def test_stats_reports_optional_subsystem_usage(observability_api) -> None:
     client, harness = observability_api
-    await harness.container.agent_repository.create_session(
-        session_id="agent-1", title="测试", model="zk-auto", workspace="."
-    )
     await harness.container.event_repository.create(
         {
             "source": "manual",
@@ -105,9 +101,7 @@ async def test_stats_reports_optional_subsystem_usage(observability_api) -> None
     response = await client.get("/zkadmin/stats?days=7&recent=0", headers=ADMIN)
     assert response.status_code == 200
     subsystems = response.json()["subsystems"]
-    assert subsystems["agent"]["enabled"] is False
-    assert subsystems["agent"]["sessions"] == 1
-    assert subsystems["agent"]["last_used_at"].endswith("Z")
+    assert "agent" not in subsystems
     assert subsystems["events"]["enabled"] is True
     assert subsystems["events"]["events"] == 1
     assert subsystems["events"]["last_used_at"].endswith("Z")
@@ -124,7 +118,6 @@ async def test_health_exposes_effective_runtime_limits(observability_api) -> Non
         "max_request_seconds": 456.0,
         "max_credentials_per_deployment": 7,
         "max_total_attempts": 9,
-        "agent_enabled": False,
         "events_enabled": True,
     }
 

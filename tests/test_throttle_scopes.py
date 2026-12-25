@@ -361,7 +361,7 @@ async def test_stream_also_fails_over_on_shared_bucket_throttle() -> None:
 async def test_wall_clock_budget_stops_the_grind() -> None:
     """max_total_attempts 数的是次数，20 × 60s = 20 分钟，客户端一个字节都收不到。
 
-    实测场景：商汤 429（与消耗器共抢同一把 Key）→ 逐个部署故障转移到 nvidia →
+    实测场景：商汤 429（与另一进程共抢同一把 Key）→ 逐个部署故障转移到 nvidia →
     glm-5.3 连续 3 次 60 秒超时。每次尝试单独看都没超时，所以次数闸认为还有预算。
     """
     harness, _ = await _two_provider_harness()

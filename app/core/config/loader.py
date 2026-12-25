@@ -39,7 +39,7 @@ from app.retry.policy import RetryPolicy
 #: section 为空串 = 顶层标量键（watch_config 这类），其余是「段.键」。
 #: **config.example.yaml 里出现的每个键都必须在这里或 RAW_CONSUMED_SECTIONS
 #: 登记**——tests/test_config.py 的守卫逐键核对，漏登记 = 死键（改了静默
-#: 不生效）。历史上 deploy.burner_dir / watch_config 就是这么漏掉的。
+#: 不生效）。历史上 watch_config 就是这么漏掉的。
 _SETTINGS_SECTIONS: dict[str, tuple[str, str]] = {
     "app.name": ("app", "app_name"),
     "app.environment": ("app", "environment"),
@@ -79,9 +79,6 @@ _SETTINGS_SECTIONS: dict[str, tuple[str, str]] = {
     # 部署形态：公网入口 + 形态标签。缺失 = 本机部署，回落到 host:port。
     "deploy.public_base_url": ("deploy", "public_base_url"),
     "deploy.exposure": ("deploy", "exposure"),
-    # 消耗器账本目录：示例文件早就声明了这个键，桥接却一直没登记——
-    # 服务器上照着示例改 config.yaml 静默无效（2026-11-19 审查发现）。
-    "deploy.burner_dir": ("deploy", "burner_dir"),
     # 顶层标量：配置监听开关与轮询间隔（启动期生效，reload 会报告需重启）。
     "watch_config": ("", "watch_config"),
     "watch_config_interval": ("", "watch_config_interval"),

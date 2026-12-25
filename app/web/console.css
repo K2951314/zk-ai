@@ -108,19 +108,6 @@
     background: var(--accent-soft); color: var(--accent); font-weight: 600;
   }
   .nav-item .ico { width: 16px; text-align: center; flex: none; opacity: .9; }
-  /* 已停用的功能仍留在侧栏（它在磁盘上、配置里都还在，假装不存在会让
-     「怎么恢复」变成要翻文档才能回答的问题），但必须一眼看出它不干活。
-     灰显 + 后缀「已停用」；点击仍然可用，进去是只读账本与日志。
-     ⚠ .nav-off 是独立类（不挂在 .nav-item 下）——移动端抽屉里的
-     「更多」也用同一个徽标，挂在 .nav-item 下那里就失效。 */
-  .nav-item.is-disabled { color: var(--muted); opacity: .72; }
-  .nav-item.is-disabled.active { color: var(--muted); background: var(--bg-sunk); }
-  .nav-off {
-    margin-left: auto; font-style: normal; font-size: var(--fs-10);
-    font-weight: 600; letter-spacing: .3px; padding: 1px 6px;
-    border-radius: 999px; background: var(--bg-muted); color: var(--muted);
-    flex: none;
-  }
   .nav-item .badge {
     margin-left: auto; font-size: var(--fs-11); font-weight: 600;
     background: var(--err); color: #fff; border-radius: 999px;
@@ -219,7 +206,7 @@
   section.view { display: none; width: 100%; }
   section.view.active { display: block; }
 
-  /* ---------- 内嵌页视图（事件流 / Agent 任务台） ----------
+  /* ---------- 内嵌页视图（事件流） ----------
      这两页本身是完整应用，用 iframe 装进右侧内容区，不再另开标签页。
      关键三点：
        1. 主区去掉 padding —— 否则 iframe 四周多出一圈空白，看起来像没铺满；
@@ -250,7 +237,7 @@
   .grid { display: grid; gap: 10px; }
   .kpis { grid-template-columns: repeat(auto-fit, minmax(208px, 1fr)); margin-bottom: 14px; }
   /* KPI 扁平竖排：第一行 标签（左）+ 数值（右）同一行，第二行副文案单行截断。
-     高度统一且矮——消耗器页 6 个 KPI、副文案长短不一，横条会被长副文案撑得
+     高度统一且矮——副文案长短不一，横条会被长副文案撑得
      高低不齐（2026-10-22 运营者反馈「卡片那么高太影响阅读」）。 */
   .kpi {
     background: var(--surface); border: 1px solid var(--line);
@@ -412,22 +399,6 @@
   tbody tr.is-bad { background: var(--err-soft); }
   .attention.is-warn { border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-soft); }
 
-  /* ---------- 配置表单（消耗器页） ---------- */
-  .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 14px; }
-  .cfg-grid .field { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-12); color: var(--text-2); }
-  .cfg-grid .field input, .cfg-grid .field textarea {
-    font: inherit; font-size: var(--fs-13); color: var(--text); background: var(--bg-sunk);
-    border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 9px; resize: vertical;
-  }
-  .cfg-grid .field input:focus, .cfg-grid .field textarea:focus { outline: none; border-color: var(--accent); }
-  .tag {
-    display: inline-block; font-size: var(--fs-11); padding: 1px 7px; border-radius: 999px;
-    border: 1px solid var(--border); color: var(--text-2); background: var(--bg-sunk);
-  }
-  .tag.is-ok { color: var(--ok); border-color: var(--ok-border, var(--border)); background: var(--ok-soft); }
-  .tag.is-warn { color: var(--warn); border-color: var(--warn-border, var(--border)); background: var(--warn-soft); }
-  .tag.is-err { color: var(--err); border-color: var(--err-border, var(--border)); background: var(--err-soft); }
-
   /* ---------- 抽屉 ---------- */
   /* 底部 Tab 只属于手机：桌面上侧边导航才是主导航，这个要隐藏。 */
   #mnav { display: none; }
@@ -511,18 +482,6 @@
   .formgrid input, .formgrid select, .formgrid textarea { width: 100%; }
   .formgrid .hint { font-size: var(--fs-11); color: var(--muted); line-height: 1.6; }
 
-  /* 账号核对表：输入框紧凑，账号列窄（简称 S_02 只有 4 字符） */
-  #rec-table { table-layout: auto; }
-  #rec-table th:first-child, #rec-table td:first-child { width: 1%; white-space: nowrap; }
-  #rec-table .rec-in {
-    width: 100%; min-width: 0; box-sizing: border-box;
-    padding: 4px 6px; font-size: var(--fs-12);
-    border: 1px solid var(--border); border-radius: 4px;
-    background: var(--bg);
-  }
-  #rec-table .rec-in:focus { outline: none; border-color: var(--accent); }
-  #rec-table .rec-in[type="number"] { max-width: 110px; }
-  #rec-table .rec-in[type="text"] { max-width: 130px; }
   /* 接口模型开关：一个真正的 switch，不是 checkbox——「越过首位」是个状态，
      不是一次勾选，视觉上要能一眼看出当前是开还是关。 */
   .fmrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -647,7 +606,7 @@
     .formgrid { grid-template-columns: minmax(0, 1fr); }
     .grid.kpis .kpi, .cfg-grid .field { min-width: 0; }
     /* 所有 KPI 都显示，2 列自动换行。原先 :nth-child(n+3) 把第 3 个起
-       直接隐藏：用量页的成本、消耗器页另外 4 个指标在手机上永远看不到。
+       直接隐藏：用量页的成本等指标在手机上永远看不到。
        响应式不能以丢数据为代价（2026-11-11 修）。 */
     .kpi .k-value { font-size: var(--fs-15); overflow-wrap: anywhere; }
     .kpi .k-sub { font-size: var(--fs-11); overflow-wrap: anywhere; }
@@ -756,7 +715,6 @@
     .modal-mask .card, .modal-mask .card.wide { max-width: 100vw; }
 
     /* ---- 6. 日志、预览与字体 ---- */
-    #bl-log { height: 220px; font-size: 11px; }
     .note { font-size: var(--fs-12); }
     .view-head h2 { font-size: var(--fs-15); }
     .view-head .desc { font-size: var(--fs-12); }
@@ -767,7 +725,7 @@
 
     /* ============================================================
        手机上把长页面改成「手风琴」：一次只展开一个片段。
-       消耗器页 3500+px，全展开时运营者得滚半天才找得到想要的那一节。
+       长页面全展开时运营者得滚半天才找得到想要的那一节。
        ============================================================ */
     .msec { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin-bottom: 9px; overflow: hidden; }
     .msec > .msec-head {

@@ -138,8 +138,6 @@ class TestHealthDeployBlock:
             assert deploy["public_base_url"] == "https://120.53.28.29/zkai"
             assert deploy["client_base_url"] == "https://120.53.28.29/zkai/v1"
             # 2026-11-08 审查：绝对路径不再从无鉴权的 /health 带出
-            assert "burner_log_path" not in deploy
-            assert "burner_state_path" not in deploy
         finally:
             await harness.container.shutdown()
 
@@ -175,76 +173,3 @@ class TestHealthDeployBlock:
             await harness.container.shutdown()
 
 
-class TestBurnerDir:
-    """burner 的账本/日志目录可以与网关 data_dir 分开。
-
-    服务器上 zkai-burner.service 用 --state-file/--log-file 把它们指到
-    /var/lib/zkai/burner/，比网关的 ZKAI_DATA_DIR 深一层。拼 data_dir 会让
-    控制台去读写一个不存在的账本——运营者以为校准生效了，真正的 burner 什么都
-    没看到。这个类钉住「可以分开」与「默认不分开」两条。
-    """
-
-    def test_defaults_to_data_dir(self, tmp_path: Path) -> None:
-        from app.core.config import Settings
-
-        s = Settings(data_dir=tmp_path)
-        assert s.resolved_burner_dir == s.resolved_data_dir
-        assert s.burner_state_path == s.resolved_data_dir / "burn_state.json"
-        assert s.burner_log_path == s.resolved_data_dir / "burn_sensenova.log"
-
-    def test_absolute_path_wins(self, tmp_path: Path) -> None:
-        from app.core.config import Settings
-
-        burner = tmp_path / "elsewhere"
-        s = Settings(data_dir=tmp_path, burner_dir=burner)
-        assert s.resolved_burner_dir == burner
-        assert s.burner_state_path == burner / "burn_state.json"
-        assert s.burner_log_path == burner / "burn_sensenova.log"
-
-    @pytest.mark.asyncio
-    async def test_health_and_log_endpoints_agree_on_the_path(
-        self, tmp_path: Path
-    ) -> None:
-        """消耗器日志端点读的就是配置指向的那个文件；/health 不再带出绝对路径。"""
-        from httpx import ASGITransport, AsyncClient
-
-        from app.main import create_app
-        from tests.conftest import build_harness, make_alias, make_config, make_model
-
-        data_dir = tmp_path / "data"
-        burner_dir = tmp_path / "burner"
-        data_dir.mkdir()
-        burner_dir.mkdir()
-        config = make_config(
-            models=[make_model("fake-model")],
-            aliases=[make_alias("zk-auto", ["fake-model"])],
-            admin_token="t",
-        )
-        config.settings.data_dir = data_dir
-        config.settings.burner_dir = burner_dir
-        harness = await build_harness(config)
-        app = create_app(config.settings)
-        app.state.container = harness.container
-        try:
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://zkai.test"
-            ) as client:
-                health = (await client.get("/health")).json()["deploy"]
-                tail = await client.get(
-                    "/zkadmin/burner/log/tail", headers={"X-Admin-Token": "t"}
-                )
-            # 2026-11-08 审查：/health 是控制台有意不带令牌读的端点，绝对路径
-            # （文件系统布局）不再从它带出——需要路径真相走 /zkadmin/chatgpt。
-            for leaked in (
-                "burner_log_path",
-                "burner_state_path",
-                "config_dir",
-                "data_dir",
-                "listen",
-            ):
-                assert leaked not in health, f"/health.deploy 不该再暴露 {leaked}"
-            assert tail.status_code == 200
-            # 日志不在，端点要说明原因而不是假装成功
-            assert "还没有日志" in tail.text
-        finally:
-            await harness.container.shutdown()

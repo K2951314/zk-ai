@@ -1,36 +1,11 @@
-/* ZK-AI 独立页共享外壳（2026-11-08 手机远控 M1）。
- *
- * 背景：/ui/agent、/ui/events、/ui/taskspaces、/ui/models 是四个各自为政的
- * 微前端——五份 esc、五份 api、五种令牌处理。手机上从飞书卡片点进来时
- * localStorage 是空的，除了 /ui（console.js 有登录框）以外全是
- * 「HTTP 401」死路，页面上没有任何地方能输入令牌。这个文件把
- * 「令牌管理 + 带 401 识别的 api + 登录兜底」收成一份，各页按需取用。
- *
- * 约定：
- * - 只挂一个全局 ``ZKUI``（顶层 var，classic script 里即 window.ZKUI），
- *   避免与各页顶层声明撞名（顶层 const 撞名 = 整个 <script> 中止，
- *   见 docs/控制台前端约定.md）。行首 var 同时满足
- *   test_console_zh.py 的「每个 script 块必须有顶层声明」守卫。
- * - 令牌只存本机 localStorage，不写进页面 HTML、不进 URL。
- * - 全部面向用户的文案中文（tests/test_console_zh.py 会扫）。
- */
+/* ZK-AI 独立页共享外壳（事件流页用）：令牌管理 + 带 401 识别的 api + 登录兜底。
+ * 约定：只挂一个全局 ``ZKUI``；令牌只存本机 localStorage；文案中文。 */
 var ZKUI = (function () {
   "use strict";
 
   var KEY = "zkai_admin_token";
 
-  /* 一次性直登：``?token=xxx`` 存进 localStorage，然后**从地址栏抹掉**。
-
-     2026-11-11 补：原来只有 console.js（``/ui``）认这个参数，四个独立页
-     （agent / events / taskspaces / models）全都不认。后果是
-     ``deploy-server/README.md`` 教运营者的「打开 /ui/?token=…」在
-     飞书卡片深链到 ``/ui/models?token=…`` 时就失效——页面显示
-     「管理令牌缺失或无效」，而 URL 里明明带着令牌。
-
-     放在 IIFE 顶部执行（早于各页脚本），这样令牌在第一次请求前就绪。
-     用 replaceState 而非 pushState：令牌不该留在浏览器历史里，
-     反代日志也已经记过一次了，别再让前进/后退按钮泄露。
-  */
+  /* 一次性直登：?token= 存进 localStorage 后从地址栏抹掉。 */
   (function consumeTokenFromUrl() {
     try {
       var params = new URLSearchParams(location.search);
@@ -53,11 +28,7 @@ var ZKUI = (function () {
     localStorage.setItem(KEY, value);
   }
 
-  /* HTML 五字符全转义。四个独立页原来各写一份（连同 console.js 共五份），
-     拼法还不一样（`s ?? ""` vs `value == null`）。收成一份，
-     语义统一为「null/undefined → 空串，其余 String 后转义」。
-     ⚠ 只转义这五个字符；拼进 HTML 属性或文本都够用，别拿它当 URL 编码
-     （`encodeURIComponent` 是另一回事）。 */
+  /* HTML 五字符全转义。 */
   function esc(value) {
     return String(value === null || value === undefined ? "" : value)
       .replace(/[&<>"']/g, function (ch) {
@@ -65,11 +36,7 @@ var ZKUI = (function () {
       });
   }
 
-  /* 一条会自己消失的提示条。
-     原来四页四种反馈：events 塞进工具栏的 hint span（把「点一行看详情」覆盖掉）、
-     taskspaces 用 window.alert + confirm、models 用整块 .empty.error、
-     agent/console 有真 toast。同一次 401 在四个页面有四种样子。
-     现在统一成 toast；页面里如果有自己的状态行，那是页面的事，不代表错误反馈。 */
+  /* 一条会自己消失的提示条。 */
   function toast(message, kind) {
     var host = document.getElementById("zkui-toasts");
     if (!host) {

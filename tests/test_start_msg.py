@@ -106,32 +106,3 @@ def test_gateway_launcher_repairs_a_broken_venv_before_using_it() -> None:
     assert check_at < rebuild_at < first_run_at, (
         "start_gateway.cmd 的顺序退化了：必须先检查/重建 .venv，再跑 first_run.py")
 
-    """argparse 自己的报错也已中文化——传错参数是运营者最常撞上的。
-
-    2026-09-30 修：之前只中文化了 --help，error() 分支仍吐英文
-    （invalid float value），调参时看到的还是一半英文一半中文。
-    """
-    import contextlib
-    import io
-
-    from scripts import burn_sensenova
-
-    cases = (
-        (["--safety-margin", "abc"], '值不对'),
-        (["--no-such-flag"], '无效的参数'),
-        (["--model"], '缺少参数值'),
-    )
-    for argv, expect in cases:
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            try:
-                burn_sensenova.parse_args(argv)
-            except SystemExit:
-                pass
-            else:
-                raise AssertionError(str(argv) + '本该被拒绝')
-        text = err.getvalue()
-        assert expect in text, (argv, text[-200:])
-
-
-

@@ -1,4 +1,4 @@
-"""systemctl 执行层：报错解读 + 自重启分离 + 网关/消耗器分流。
+"""systemctl 执行层：报错解读 + 自重启分离。
 
 三条不变量：
 1. 报错必须翻译成人话——NoNewPrivileges / polkit 未放行都指向 50-zkai.rules。
@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from app.services import gateway_restart, systemd_ctl
-from app.services.burner_service import restart as burner_restart
 
 
 class TestErrorInterpretation:
@@ -66,9 +65,9 @@ class TestRunUnitAction:
         proc = MagicMock(returncode=0, stdout="", stderr="")
         monkeypatch.setattr(systemd_ctl.subprocess, "run", lambda *a, **k: proc)
         monkeypatch.setattr(systemd_ctl, "find_systemctl", lambda: "/usr/bin/systemctl")
-        r = systemd_ctl.run_unit_action("zkai-burner", "restart")
+        r = systemd_ctl.run_unit_action("zkai", "restart")
         assert r["ok"] is True
-        assert "zkai-burner" in r["message"]
+        assert "zkai" in r["message"]
 
     def test_sync_mode_translates_failure(self, monkeypatch) -> None:
         proc = MagicMock(
@@ -77,7 +76,7 @@ class TestRunUnitAction:
         )
         monkeypatch.setattr(systemd_ctl.subprocess, "run", lambda *a, **k: proc)
         monkeypatch.setattr(systemd_ctl, "find_systemctl", lambda: "/usr/bin/systemctl")
-        r = systemd_ctl.run_unit_action("zkai-burner", "restart")
+        r = systemd_ctl.run_unit_action("zkai", "restart")
         assert r["ok"] is False
         assert "50-zkai.rules" in r["message"]
 
@@ -105,25 +104,3 @@ class TestGatewayRestartSelf:
         assert (tmp_path / "gateway_restart.request").exists()
 
 
-class TestBurnerRestartRouting:
-    def test_burner_restart_is_sync_not_detached(self, monkeypatch) -> None:
-        """重启消耗器是别的进程，同步跑即可，不需要延迟分离。"""
-        captured: dict = {}
-
-        def fake_run_unit_action(unit, verb, *, detached_delay=0.0):
-            captured.update(unit=unit, verb=verb, detached_delay=detached_delay)
-            return {"mode": "systemd", "ok": True, "message": "ok"}
-
-        monkeypatch.setattr(burner_restart, "detect_restart_mode", lambda _d: "systemd")
-        monkeypatch.setattr(burner_restart, "run_unit_action", fake_run_unit_action)
-        r = burner_restart.request_restart_ex(Path("data"))
-        assert r["ok"] is True
-        assert captured["unit"] == "zkai-burner"
-        assert captured["detached_delay"] == 0
-
-    def test_no_sudo_in_action_command(self) -> None:
-        """执行层不该拼 sudo——那条路在 NoNewPrivileges 下必死。"""
-        import inspect
-
-        src = inspect.getsource(systemd_ctl.run_unit_action)
-        assert '"sudo"' not in src and "'sudo'" not in src

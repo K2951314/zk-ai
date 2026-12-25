@@ -3,7 +3,7 @@
 
 为什么需要（2026-11-14）：全量测试实测 **166 秒**，而单个测试平均 0.1 秒——
 时间全花在「跑 1,436 个」而不是「某个很慢」。改一行 `app/routing/` 的代码却
-跑一遍 `tests/test_agent.py` 是纯浪费。这个脚本把「改了什么 → 该跑什么」
+跑一遍无关测试是纯浪费。这个脚本把「改了什么 → 该跑什么」
 变成确定的映射，让迭代周期从 3 分钟降到 10-30 秒。
 
 用法::
@@ -38,13 +38,6 @@ MAP: dict[str, tuple[str, ...]] = {
     "app/api/messages.py": ("test_messages_api.py",),
     "app/api/responses.py": ("test_responses_api.py",),
     "app/api/admin/": ("test_config_write_through.py", "test_api.py"),
-    "app/api/agent.py": ("test_agent.py", "test_ui_pages.py"),
-    "app/services/agent/": ("test_agent.py", "test_agent_cli.py", "test_agent_resume.py",
-                            "test_agent_prompting.py", "test_agent_taskspace.py",
-                            "test_agent_usage_ledger.py", "test_agent_auto.py"),
-    "app/services/agent/cli/": ("test_agent_cli.py", "test_agent_resume.py",
-                                "test_agent_prompting.py"),
-    "app/services/burner_service/": ("test_burn_budget.py", "test_burner_key_single_source.py"),
     "app/services/events/": ("test_events.py",),
     "app/services/request_service.py": ("test_api.py", "test_messages_api.py",
                                         "test_responses_api.py"),
@@ -54,10 +47,9 @@ MAP: dict[str, tuple[str, ...]] = {
     "app/core/config_writer.py": ("test_config.py", "test_config_write_through.py"),
     "app/database/": ("test_stream_duration.py", "test_api.py"),
     "app/models/": ("test_token_estimator.py", "test_router.py"),
-    "scripts/": ("test_start_msg.py", "test_check_config_events.py",
-                 "test_burner_key_single_source.py"),
+    "scripts/": ("test_start_msg.py", "test_check_config_events.py"),
     "app/web/": ("test_console_zh.py", "test_ui_pages.py"),
-    "config/": ("test_config.py", "test_burner_key_single_source.py"),
+    "config/": ("test_config.py",),
 }
 
 #: 改这些文件必须跑全量（横切关注点，任何模块都可能受影响）。

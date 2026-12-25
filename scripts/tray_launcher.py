@@ -1,38 +1,17 @@
-"""System-tray wrapper for the gateway and the SenseNova credit burner.
+"""System-tray wrapper for the gateway.
 
-Replaces the always-visible minimized console window with a quiet icon in the
-system tray (the clock-corner overflow area). Pure-python, no extra build steps:
-the icon is drawn at runtime so there are no PNG assets to maintain.
-
-Two modes, chosen by the first CLI arg:
     python scripts/tray_launcher.py gateway [extra uvicorn args]
-    python scripts/tray_launcher.py burner [extra burn args]
-
-The launcher spawns the real process with CREATE_NO_WINDOW | DETACHED_PROCESS so
-no console window appears at all, redirects its output to a plain log file, and
-watches two signals: process aliveness (``poll()``) and the log file's mtime (a
-process that is logging is doing work). Green icon = alive and logging recently,
-blue = process exited or silent for too long.
-
-The tray menu (right-click):
-    Open console  -> gateway's /ui in the default browser (gateway only)
-    View log      -> notepad on the log file
-    Restart       -> kill child, wait, spawn again
-    Quit          -> kill child, remove icon
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import IO
 
@@ -94,20 +73,8 @@ def _child_interpreter() -> tuple[Path, dict[str, str]]:
 _GREEN = (46, 160, 67, 255)   # running
 _BLUE = (58, 100, 220, 255)   # stopped / silent
 
-#: Seconds without a log write before we treat the child as silent/stalled.
-_SILENT_AFTER = 90.0
-
-#: 控制台「保存消耗器配置」用来请求重启的信号文件。消耗器只在自己启动时读
-#: config/burner.yaml，所以改完必须重启才生效；而 burner 是托盘 spawn 的子进程，
-#: 网关进程碰不到它。用文件当信箱：网关写文件，托盘心跳（3s 一次）看到就重启，
-#: 重启后删掉。这样既不用给 burner 开端口/信号，也不改父子结构。
-#: 路径可被 ZKAI_DATA_DIR 覆盖，测试用 tmp_path 隔离。
-RESTART_REQUEST = Path(os.environ.get("ZKAI_DATA_DIR", "data")) / "burner_restart.request"
-STOP_REQUEST = Path(os.environ.get("ZKAI_DATA_DIR", "data")) / "burner_stop.request"
-START_REQUEST = Path(os.environ.get("ZKAI_DATA_DIR", "data")) / "burner_start.request"
 #: 网关一键重启（控制台 /zkadmin/gateway/restart 写，托盘心跳接手）。
 GATEWAY_RESTART_REQUEST = Path(os.environ.get("ZKAI_DATA_DIR", "data")) / "gateway_restart.request"
-_ALIVE_MARKER = Path(os.environ.get("ZKAI_DATA_DIR", "data")) / "burner_alive"
 _HEARTBEAT_EVERY = 3.0
 
 
@@ -115,8 +82,6 @@ _HEARTBEAT_EVERY = 3.0
 _AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _AUTOSTART_NAME = "ZKAI-Gateway"
 
-#: 待审批通知的轮询间隔（秒）。只在 gateway 模式跑。
-_APPROVAL_POLL = 10.0
 
 
 def _quote(part: str) -> str:
@@ -175,38 +140,6 @@ def uninstall_autostart() -> bool:
     return True
 
 
-def pending_approvals(timeout: float = 3.0) -> list[dict[str, str]]:
-    """查网关里正在等审批的会话；任何失败都返回空（托盘不该因网络问题报错）。"""
-    token = _env_or_default("ZKAI_ADMIN_TOKEN", "")
-    if not token:
-        return []
-    port = _env_or_default("ZKAI_PORT", "8317")
-    url = f"http://127.0.0.1:{port}/zkadmin/agent/sessions"
-    if not url.startswith("http://"):
-        return []
-    try:
-        request = urllib.request.Request(url, headers={"X-Admin-Token": token})
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 地址由本机常量拼成
-            payload = json.loads(response.read().decode("utf-8", "replace"))
-    except (OSError, ValueError, urllib.error.URLError):
-        return []
-    sessions = payload.get("sessions") if isinstance(payload, dict) else None
-    if not isinstance(sessions, list):
-        return []
-    waiting: list[dict[str, str]] = []
-    for item in sessions:
-        if not isinstance(item, dict):
-            continue
-        if str(item.get("status") or "") != "waiting_approval":
-            continue
-        waiting.append(
-            {
-                "id": str(item.get("id") or ""),
-                "title": str(item.get("title") or "未命名任务"),
-            }
-        )
-    return waiting
-
 
 def _icon_image(color: tuple[int, int, int, int], size: int) -> Image.Image:
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -230,8 +163,7 @@ class _ChildProcess:
         self._args = _launch_args(mode, extra, self._interpreter)
         #: Log the user reads (menu) and the heartbeat's freshness signal.
         self.view_log = _view_log(mode)
-        #: Where the child's stdout/stderr is captured (kept separate from the
-        #: burner's own log to avoid every line being written twice).
+        #: Where the child's stdout/stderr is captured.
         self.capture_file = _capture_file(mode)
         self._proc: subprocess.Popen[bytes] | None = None
         self._log_handle: IO[bytes] | None = None
@@ -248,8 +180,6 @@ class _ChildProcess:
         Mirrors ``start_gateway.cmd``: without this, a zombie uvicorn would make the
         new process fail to bind and the tray would just show "exited".
         """
-        if self._mode != "gateway":
-            return
         subprocess.run(  # noqa: S603 - fixed script, no user input
             [str(self._interpreter), "scripts/port_guard.py"],
             cwd=_ROOT,
@@ -298,12 +228,7 @@ class _ChildProcess:
         return proc is not None and proc.poll() is None
 
     def log_age(self) -> float:
-        """Seconds since the *readable* log was last written (inf when no file).
-
-        For the burner this is its own ``burn_sensenova.log`` (it logs a summary
-        every minute), so silence genuinely means stalled; the gateway only logs
-        on requests, which is why it is judged by liveness alone.
-        """
+        """Seconds since the readable log was last written."""
         try:
             return time.time() - self.view_log.stat().st_mtime
         except OSError:
@@ -339,38 +264,31 @@ def _launch_args(mode: str, extra: list[str], interpreter: Path) -> list[str]:
     # The interpreter is always a GUI-subsystem ``pythonw.exe`` (see
     # :func:`_child_interpreter`), so no console window can ever be created.
     exe = str(interpreter)
-    if mode == "gateway":
-        return [
+    return [
             exe, "-m", "uvicorn", "app.main:app",
             "--host", _env_or_default("ZKAI_HOST", "127.0.0.1"),
             "--port", _env_or_default("ZKAI_PORT", "8317"),
             "--log-level", "info",
             *extra,
-        ]
-    return [exe, "scripts/burn_sensenova.py", *extra]
+    ]
 
 
 def _view_log(mode: str) -> Path:
     """The log a user wants to read (also the heartbeat's freshness signal)."""
-    return _ROOT / "data" / ("gateway.log" if mode == "gateway" else "burn_sensenova.log")
+    return _ROOT / "data" / "gateway.log"
 
 
 def _capture_file(mode: str) -> Path:
-    """Where the child's stdout/stderr goes.
-
-    The burner writes its own structured log (``burn_sensenova.log``), so its raw
-    stdout is captured separately - pointing both at the same file would duplicate
-    every line. The gateway's logs *are* stdout, so it captures into its own log.
-    """
-    return _view_log(mode) if mode == "gateway" else _ROOT / "data" / "burn_sensenova.console.log"
+    """Where the child's stdout/stderr goes."""
+    return _view_log(mode)
 
 
 def _mode_title(mode: str) -> str:
-    return "ZK-AI 网关" if mode == "gateway" else "ZK-AI 消耗器"
+    return "ZK-AI 网关"
 
 
 def _mode_detail(mode: str) -> str:
-    return "http://127.0.0.1:8317" if mode == "gateway" else "商汤积分持续消耗"
+    return "http://127.0.0.1:8317"
 
 
 class TrayLauncher:
@@ -383,44 +301,23 @@ class TrayLauncher:
         self._running = True
         self._color = _GREEN
         self._icon = self._build_icon()
-        #: 已提醒过的待审批会话；处理掉后自动移出，下次再出现还能提醒。
-        self._notified: set[str] = set()
-        self._last_approval_poll = 0.0
         self._heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
 
     # ------------------------------------------------------------------ #
     def _status_text(self) -> str:
-        if not self._child.alive():
-            return "已退出"
-        if self._mode == "gateway":
-            return "运行中"
-        age = self._child.log_age()
-        if age > _SILENT_AFTER:
-            return f"无输出 {int(age)}s"
-        return "运行中"
+        return "运行中" if self._child.alive() else "已退出"
 
     def _current_color(self) -> tuple[int, int, int, int]:
-        alive = self._child.alive()
-        if self._mode == "gateway":
-            # HTTP server only logs on requests; silence is normal.
-            return _GREEN if alive else _BLUE
-        return _GREEN if (alive and self._child.log_age() <= _SILENT_AFTER) else _BLUE
+        # HTTP server only logs on requests; silence is normal.
+        return _GREEN if self._child.alive() else _BLUE
 
     def _build_icon(self) -> Icon:
         def show_console(icon, item) -> None:
-            if self._mode == "gateway":
+            if True:
                 # open_console waits for the port and carries the admin token, so
                 # "open the console" never lands on the token dialog (and follows
                 # a port changed via .env or the launcher argument).
                 open_console(path="ui", wait=5.0)
-
-        def show_agent(icon, item) -> None:
-            if self._mode == "gateway":
-                open_console(path="ui/agent", wait=5.0)
-
-        def show_taskspaces(icon, item) -> None:
-            if self._mode == "gateway":
-                open_console(path="ui/taskspaces", wait=5.0)
 
         def toggle_autostart(icon, item) -> None:
             if autostart_enabled():
@@ -445,14 +342,11 @@ class TrayLauncher:
         menu = Menu(
             MenuItem("状态：--", lambda: None, enabled=False),
             Menu.SEPARATOR,
-            MenuItem("打开控制台", show_console, visible=self._mode == "gateway"),
-            MenuItem("打开 Agent", show_agent, visible=self._mode == "gateway"),
-            MenuItem("打开任务空间", show_taskspaces, visible=self._mode == "gateway"),
+            MenuItem("打开控制台", show_console),
             MenuItem(
                 "开机自启",
                 toggle_autostart,
                 checked=lambda item: autostart_enabled(),
-                visible=self._mode == "gateway",
             ),
             MenuItem("查看日志", view_log),
             MenuItem("重启", restart),
@@ -489,47 +383,8 @@ class TrayLauncher:
 
         threading.Thread(target=_go, daemon=True).start()
 
-    def _consume_requests(self) -> None:
-        """控制台请求 stop/start/restart 消耗器 → 读信箱、删掉、执行。
-
-        stop：停子进程但不退出托盘（托盘还活着，能再 start）。
-        start：子进程没在跑就拉起来。
-        restart：等价于 stop + start。
-        """
-        if self._mode != "burner":
-            return
-        # stop
-        try:
-            if STOP_REQUEST.exists():
-                STOP_REQUEST.unlink()
-                logger.info("stop requested by the console; stopping %s", self._mode)
-                self._child.stop()
-        except OSError:
-            pass
-        # start
-        try:
-            if START_REQUEST.exists():
-                START_REQUEST.unlink()
-                if self._child.alive():
-                    logger.info("start requested but %s already running", self._mode)
-                else:
-                    logger.info("start requested by the console; starting %s", self._mode)
-                    self._child.start()
-        except OSError:
-            pass
-        # restart
-        try:
-            if RESTART_REQUEST.exists():
-                RESTART_REQUEST.unlink()
-                logger.info("restart requested by the console; restarting %s", self._mode)
-                self._child.start()
-        except OSError:
-            return
-
     def _consume_gateway_restart(self) -> None:
         """控制台「一键重启网关」：读请求文件、删掉、重启子进程。"""
-        if self._mode != "gateway":
-            return
         try:
             if GATEWAY_RESTART_REQUEST.exists():
                 GATEWAY_RESTART_REQUEST.unlink()
@@ -538,43 +393,11 @@ class TrayLauncher:
         except OSError:
             pass
 
-    def _poll_approvals(self) -> None:
-        """有新任务在等审批时弹一条系统通知；同一条只提醒一次。"""
-        if self._mode != "gateway":
-            return
-        now = time.time()
-        if now - self._last_approval_poll < _APPROVAL_POLL:
-            return
-        self._last_approval_poll = now
-        waiting = pending_approvals()
-        current = {item["id"] for item in waiting}
-        # 已经处理掉的从记录里移出，下次再出现还能提醒
-        self._notified &= current
-        fresh = [item for item in waiting if item["id"] not in self._notified]
-        if not fresh:
-            return
-        for item in fresh:
-            self._notified.add(item["id"])
-        message = f"{len(fresh)} 个任务在等审批：{fresh[0]['title']}"
-        with contextlib.suppress(Exception):
-            self._icon.notify(message, "有任务等你拍板")
-
     def _heartbeat_loop(self) -> None:
         while self._running:
             time.sleep(_HEARTBEAT_EVERY)
             try:
-                if self._mode == "burner":
-                    self._consume_requests()
-                    # 写心跳标记，让网关 /zkadmin/burner/running 能判断消耗器是否活着
-                    if self._child.alive():
-                        with contextlib.suppress(OSError):
-                            _ALIVE_MARKER.write_text(
-                                time.strftime("%Y-%m-%d %H:%M:%S") + "\n",
-                                encoding="utf-8",
-                            )
-                else:
-                    self._consume_gateway_restart()
-                    self._poll_approvals()
+                self._consume_gateway_restart()
                 self._refresh()
             except Exception:
                 logger.exception("tray heartbeat failed for %s", self._mode)
@@ -593,8 +416,8 @@ class TrayLauncher:
 
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else "gateway"
-    if mode not in {"gateway", "burner"}:
-        print("用法：tray_launcher.py [gateway|burner] [额外参数]", file=sys.stderr)
+    if mode != "gateway":
+        print("用法：tray_launcher.py [gateway] [额外参数]", file=sys.stderr)
         return 2
     return TrayLauncher(mode, argv[1:]).run()
 

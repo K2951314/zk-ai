@@ -307,7 +307,7 @@ def _isolate_loaded_mtimes():
     不加这个夹具时，别的测试里 `load_app_config()` 记录过的**真实** config/*.yaml
     会留在注册表里；只要那个文件在此后被动过，`stale_config_files()` 就会带上它，
     于是断言 `== []` 随机失败。实测踩到：test_stale_config_files_reports_the_name
-    第一次就红。与消耗器测试隔离 DEFAULT_LOG 是同一个道理。
+    第一次就红。与日志测试隔离是同一个道理。
     """
     from app.core import config_writer as cw
 
