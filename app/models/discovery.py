@@ -38,7 +38,7 @@ _CONTEXT_KEYS = (
 #: "Does it accept images / vision input".
 _VISION_KEYS = (
     "enable_vision_input", "supports_vision", "vision", "accepts_images",
-    "supportsImages", "x_supports_images",
+    "supportsImages", "supports_images", "x_supports_images",
 )
 #: "Does it emit a reasoning / thinking pass".
 _REASON_KEYS = (
@@ -47,7 +47,7 @@ _REASON_KEYS = (
 )
 #: "Which reasoning-effort levels can be asked for".
 _EFFORT_KEYS = ("reasoning_effort_support_list", "supported_reasoning_efforts",
-                "reasoning_efforts")
+                "reasoning_supported_efforts", "reasoning_efforts")
 #: "Which wire protocols the endpoint speaks" (chat / messages / responses).
 _PROTOCOL_KEYS = ("supported_protocols", "protocols")
 #: "Which request parameters the model accepts" - the tunable-knob contract.
@@ -56,7 +56,7 @@ _PARAMETER_KEYS = ("supported_parameters", "supported_params", "parameters")
 #: SenseNova 用 output_modalities，AMD 用 output；没有 text/chat 的是非对话模型。
 _OUTPUT_KEYS = ("output_modalities", "output", "outputs")
 #: "Can it call tools".
-_TOOL_KEYS = ("supports_tools", "tools")
+_TOOL_KEYS = ("supports_tools", "supports_tool_call", "tools")
 
 #: Gateway capability dimension that a vision fact decides.
 _VISION_DIMENSION = "vision"
@@ -74,6 +74,10 @@ class ModelFacts:
     supported_parameters: tuple[str, ...] = field(default_factory=tuple)
     output_modalities: tuple[str, ...] = field(default_factory=tuple)
     tools: bool | None = None
+    description: str | None = None
+    max_output_tokens: int | None = None
+    reasoning_default_effort: str | None = None
+    can_disable_thinking: bool | None = None
 
     @property
     def chat_capable(self) -> bool:
@@ -96,6 +100,10 @@ class ModelFacts:
             "vision_input": self.vision_input,
             "reasoning": self.reasoning,
             "tools": self.tools,
+            "description": self.description,
+            "max_output_tokens": self.max_output_tokens,
+            "reasoning_default_effort": self.reasoning_default_effort,
+            "can_disable_thinking": self.can_disable_thinking,
         }
         if self.reasoning_effort:
             out["reasoning_effort"] = list(self.reasoning_effort)
@@ -115,6 +123,10 @@ class ModelFacts:
             or self.vision_input is not None
             or self.reasoning is not None
             or self.tools is not None
+            or self.description is not None
+            or self.max_output_tokens is not None
+            or self.reasoning_default_effort is not None
+            or self.can_disable_thinking is not None
             or self.reasoning_effort
             or self.supported_parameters
             or self.output_modalities
@@ -151,6 +163,24 @@ class ModelFacts:
                 "label": "思考强度",
                 "value": " / ".join(self.reasoning_effort),
                 "meaning": "可选的推理投入档位，越高越慢也越准；不支持时该参数不出现，用默认",
+            })
+        if self.max_output_tokens is not None:
+            rows.append({
+                "label": "最大输出",
+                "value": f"{self.max_output_tokens:,} tokens",
+                "meaning": "单次回答最多能生成多少内容，表单已按供应商实测值预填",
+            })
+        if self.reasoning_default_effort is not None:
+            rows.append({
+                "label": "默认思考强度",
+                "value": self.reasoning_default_effort,
+                "meaning": "客户端未指定 reasoning_effort 时上游采用的默认档位",
+            })
+        if self.can_disable_thinking is not None:
+            rows.append({
+                "label": "关闭思考",
+                "value": "支持" if self.can_disable_thinking else "不支持",
+                "meaning": "支持时思考强度可选 none，适合追求速度的请求",
             })
         if self.protocols:
             rows.append({
@@ -225,6 +255,14 @@ def _provider_flags(payload: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 def model_facts(payload: dict[str, Any] | None) -> ModelFacts:
     """Extract :class:`ModelFacts` from one entry of a provider's ``/models``."""
     if not isinstance(payload, dict):
@@ -263,6 +301,14 @@ def model_facts(payload: dict[str, Any] | None) -> ModelFacts:
         supported_parameters=supported_parameters,
         output_modalities=output_modalities,
         tools=tools,
+        description=_first_text(payload, ("description",)),
+        max_output_tokens=_first_int(
+            payload, ("max_output_tokens", "max_output_length")
+        ),
+        reasoning_default_effort=_first_text(
+            payload, ("reasoning_default_effort", "reasoning_effort_default")
+        ),
+        can_disable_thinking=_first_bool(payload, ("can_disable_thinking",)),
     )
     return facts
 

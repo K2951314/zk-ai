@@ -558,6 +558,46 @@ async def test_market_flags_non_chat_models_and_keeps_curated_descriptions(write
     assert ds["docs_checked_at"] == "2026-12-22"
 
 
+
+async def test_market_imports_workbuddy_panel_metadata(write_api) -> None:
+    """panel 的 description/档位/默认档/最大输出必须进入市场行，而不是按名字猜。"""
+    client, harness, _ = write_api
+
+    class Adapter(FakeAdapter):
+        async def model_catalogue(self, credential=None):
+            return {
+                "global:kimi-k3.2-flash": {
+                    "id": "global:kimi-k3.2-flash",
+                    "context_length": 1048576,
+                    "max_output_tokens": 262144,
+                    "credits": "x0.00",
+                    "can_disable_thinking": True,
+                    "reasoning_default_effort": "high",
+                    "reasoning_supported_efforts": ["low", "high", "max"],
+                    "supports_images": True,
+                    "supports_reasoning": True,
+                    "supports_tool_call": True,
+                    "description": "Kimi K3.2 Flash，panel 实测说明",
+                },
+            }
+
+    harness.container.router.register_adapter(
+        "fake", Adapter(harness.container.config.providers["fake"]))
+    res = await client.get("/zkadmin/providers/fake/models", headers=ADMIN)
+    assert res.status_code == 200, res.text
+    row = res.json()["data"][0]
+    assert row["suggested_model_id"] == "wb-kimi-k3.2-flash"
+    assert row["preset"]["description"] == "Kimi K3.2 Flash，panel 实测说明"
+    assert row["reasoning_efforts"] == ["none", "low", "high", "max"]
+    assert row["preset"]["reasoning_efforts"] == row["reasoning_efforts"]
+    assert row["reasoning_effort_default"] == "high"
+    assert row["preset"]["reasoning_effort_default"] == "high"
+    assert row["max_output_tokens"] == 262144
+    assert row["preset"]["max_output_tokens"] == 262144
+    assert row["discovered"]["vision_input"] is True
+    assert row["discovered"]["tools"] is True
+
+
 def test_modelscope_fallback_description_is_marked_as_fallback() -> None:
     """社区页缺 Description 时的「任务｜下载次数」只是兜底，不是官方说明。"""
     from app.models.catalogue_info import _describe

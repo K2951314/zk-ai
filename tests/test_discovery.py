@@ -54,6 +54,10 @@ def test_missing_fields_stay_none_rather_than_guessed() -> None:
         "vision_input": None,
         "reasoning": None,
         "tools": None,
+        "description": None,
+        "max_output_tokens": None,
+        "reasoning_default_effort": None,
+        "can_disable_thinking": None,
     }
 
 
@@ -148,3 +152,40 @@ def test_sensenova_vision_and_tools_facts() -> None:
     assert facts.vision_input is True
     assert facts.output_modalities == ("text",)
     assert facts.chat_capable is True
+    assert facts.max_output_tokens == 393216
+
+
+def test_workbuddy_panel_payload_is_read_in_full() -> None:
+    """panel /v1/models 的字段名与其它供应商不同，必须逐项认出来。"""
+    facts = model_facts({
+        "id": "global:kimi-k3.2-flash",
+        "context_length": 1048576,
+        "max_output_tokens": 262144,
+        "credits": "x0.00",
+        "can_disable_thinking": True,
+        "only_reasoning": False,
+        "reasoning_default_effort": "high",
+        "reasoning_supported_efforts": ["low", "high", "max"],
+        "supports_images": True,
+        "supports_reasoning": True,
+        "supports_tool_call": True,
+        "description": "Kimi K3.2 Flash，免费档",
+        "vendor": "moonshot",
+    })
+    assert facts.context_window == 1048576
+    assert facts.max_output_tokens == 262144
+    assert facts.description == "Kimi K3.2 Flash，免费档"
+    assert facts.reasoning_default_effort == "high"
+    assert facts.can_disable_thinking is True
+    assert facts.reasoning_effort == ("low", "high", "max")
+    assert facts.vision_input is True
+    assert facts.reasoning is True
+    assert facts.tools is True
+    assert facts.known is True
+    dumped = facts.as_dict()
+    assert dumped["description"] == "Kimi K3.2 Flash，免费档"
+    assert dumped["max_output_tokens"] == 262144
+    assert dumped["reasoning_default_effort"] == "high"
+    assert dumped["can_disable_thinking"] is True
+    labels = {row["label"] for row in facts.describe()}
+    assert {"最大输出", "默认思考强度", "关闭思考"} <= labels

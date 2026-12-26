@@ -1637,7 +1637,8 @@ function openModelModal(modelId, prefill) {
   const officialFacts = prefill?.official_facts || [];
   // 没有官方预设、也没探测到规格时，表单里的上下文/输出全是按名字猜的。
   // 手填的新模型几乎必然走到这里，必须在保存前把这件事说清楚。
-  const estimated = !modelId && m.spec_source === "estimated";
+  const estimated = !modelId && m.spec_source === "estimated"
+    && !facts.context_window && !facts.max_output_tokens;
   // 能力评分不再让手选——路由分值来自预设/实测，保存时原样带回 m.capabilities
   const caps = normCaps(m.capabilities);
   let deps = (m.deployments || []).map(d => Object.assign({}, d));

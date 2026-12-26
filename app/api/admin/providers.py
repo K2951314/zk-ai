@@ -676,15 +676,21 @@ async def provider_models(
         # 预设里写清楚的版本/能力说明（DeepSeek 1214 曾被它盖成下载次数）。
         curated_desc = preset.description if matched is not None else ""
         community_desc = str(info.get("description") or "")
-        if info.get("description_source") == "official" and community_desc:
-            description = community_desc
-        elif curated_desc:
-            description = curated_desc
-        elif not facts.chat_capable:
+        # 优先级：非对话警告 > 社区官方 > 策展预设 > 供应商目录 description
+        # > 社区兜底/猜测。策展说明是人工核对的版本信息，不能被 AMD 的
+        # 「Dynamic ... Model Ops」运维样板盖掉；无策展预设时，panel 给的
+        # 真实说明必须压过「未收录模型（按名字推断）」。
+        if not facts.chat_capable:
             description = (
                 f"非对话模型（输出类型：{' / '.join(facts.output_modalities)}），"
                 "不能加入对话链路"
             )
+        elif info.get("description_source") == "official" and community_desc:
+            description = community_desc
+        elif curated_desc:
+            description = curated_desc
+        elif facts.description:
+            description = facts.description
         else:
             description = community_desc or preset.description
         raw_name = str(catalogue[upstream].get("name") or "").strip()
@@ -723,6 +729,22 @@ async def provider_models(
         if facts.context_window is not None and doc_window and facts.context_window != doc_window:
             context_conflict = {"provider": facts.context_window, "spec": doc_window}
 
+        reasoning_efforts = list(facts.reasoning_effort) or list(preset.reasoning_efforts)
+        if (
+            facts.can_disable_thinking
+            and reasoning_efforts
+            and "none" not in [str(e).lower() for e in reasoning_efforts]
+        ):
+            reasoning_efforts = ["none", *reasoning_efforts]
+        reasoning_effort_default = (
+            facts.reasoning_default_effort or preset.reasoning_effort_default
+        )
+        max_output_tokens = facts.max_output_tokens or preset.max_output_tokens
+        max_output_tokens_max = max(
+            preset.max_output_tokens_max or 0,
+            facts.max_output_tokens or 0,
+        ) or None
+
         entry: dict[str, Any] = {
             "upstream_model": upstream,
             # WorkBuddy panel 目录带积分倍率（x0.00=免费）；透传给市场页展示，
@@ -748,10 +770,10 @@ async def provider_models(
                 "output_price": output_price,
                 "price_source": price_source,
                 "description": description,
-                "reasoning_efforts": list(preset.reasoning_efforts),
-                "reasoning_effort_default": preset.reasoning_effort_default,
-                "max_output_tokens": preset.max_output_tokens,
-                "max_output_tokens_max": preset.max_output_tokens_max,
+                "reasoning_efforts": reasoning_efforts,
+                "reasoning_effort_default": reasoning_effort_default,
+                "max_output_tokens": max_output_tokens,
+                "max_output_tokens_max": max_output_tokens_max,
                 "spec_source": preset.spec_source,
                 "docs_checked_at": preset.docs_checked_at,
             },
@@ -764,23 +786,19 @@ async def provider_models(
             # 探测没有就回落官方文档预设——商汤 /models 根本不回档位字段，
             # 只靠探测永远「档位未知」，而官方文档明明写着 deepseek-flash 是
             # none/low/high/max。没预设的仍留空，不猜。
-            "reasoning_efforts": (
-                list(facts.reasoning_effort)
-                or list(preset.reasoning_efforts)
-            ),
+            "reasoning_efforts": reasoning_efforts,
             "reasoning_efforts_source": (
-                "discovery" if facts.reasoning_effort
+                "discovery"
+                if facts.reasoning_effort or facts.can_disable_thinking
                 else ("official" if preset.reasoning_efforts else None)
             ),
-            "reasoning_effort_default": preset.reasoning_effort_default,
+            "reasoning_effort_default": reasoning_effort_default,
             # 运营者默认上最高档（none 除外，那是关思考）
-            "reasoning_effort_recommended": highest_effort(
-                list(facts.reasoning_effort) or list(preset.reasoning_efforts)
-            ),
+            "reasoning_effort_recommended": highest_effort(reasoning_efforts),
             # 官方规格来源：official = 官方文档核实；estimated = 预估，表单要标出来
             "spec_source": preset.spec_source,
-            "max_output_tokens": preset.max_output_tokens,
-            "max_output_tokens_max": preset.max_output_tokens_max,
+            "max_output_tokens": max_output_tokens,
+            "max_output_tokens_max": max_output_tokens_max,
             # Higher-fidelity-vendor presets are only a guess for StepFun's own
             # models; anything else keeps the preset context window.
             "context_window_source": context_source,
@@ -812,8 +830,15 @@ async def provider_models(
 
 
 def _suggest_model_id(upstream: str) -> str:
-    """A gateway-facing id from an upstream name: ``z-ai/glm-5.3`` -> ``glm-5.3``."""
-    return upstream.split("/")[-1].strip()
+    """A gateway-facing id from an upstream name.
+
+    ``z-ai/glm-5.3`` -> ``glm-5.3``; WorkBuddy panel 的 ``global:xxx`` ->
+    ``wb-xxx``，与运营者既有命名约定一致，避免和其它供应商同名模型撞 ID。
+    """
+    value = upstream.strip()
+    if value.lower().startswith("global:"):
+        return "wb-" + value.split(":", 1)[1].split("/")[-1].strip()
+    return value.split("/")[-1].strip()
 
 
 @router.get("/credentials", summary="列出凭据（密钥已脱敏）")
