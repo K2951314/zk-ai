@@ -495,8 +495,8 @@ def test_wide_tables_keep_actions_reachable_without_scrolling() -> None:
         '<th scope="col" class="acts">操作</th><th scope="col">别名</th>',
         '<th scope="col" class="acts">操作</th><th scope="col">凭据</th>',
         '<th scope="col" class="acts">操作</th><th scope="col">供应商</th>',
-        # 模型市场：2026-09-29 在「模型」与「上下文」之间插了「可调用」列
-        '<th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">可调用</th>',
+        # 模型市场：2026-12-26 列序改为费率前置、可调用移至说明前
+        '<th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">费率</th>',
     ):
         assert thead in text, f"表头缺少左置操作列: {thead[:40]}"
     # 主键列要能换行，否则照样把表撑宽

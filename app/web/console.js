@@ -1327,7 +1327,7 @@ async function openDrawer(requestId) {
         <dt>请求 ID</dt><dd>${esc(r.id || requestId)}</dd>
         <dt>请求模型</dt><dd>${esc(r.requested_model || "-")}${r.alias ? `（别名 ${esc(r.alias)}）` : ""}</dd>
         <dt>实际模型</dt><dd>${esc(r.resolved_model || "-")}</dd>
-        <dt>思考强度</dt><dd>${esc(r.reasoning_effort || "-（未指定，走默认档）")}</dd>
+        <dt>思考强度</dt><dd>${esc(r.reasoning_effort || "-")}</dd>
         <dt>落点</dt><dd>${esc(r.provider || "-")} / ${esc(r.deployment_id || "-")} / ${esc(r.credential_id || "-")}</dd>
         <dt>状态</dt><dd>${pill(r.status)} ${r.http_status ?? ""} ${r.error_type ? "· " + esc(zhType(r.error_type)) : ""}</dd>
         <dt>流式 / 尝试</dt><dd>${r.stream ? "流式" : "普通"} · ${r.attempt_count ?? 0} 次${r.fallback_used ? " · 有故障转移" : ""}</dd>

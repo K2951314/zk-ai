@@ -192,10 +192,11 @@ class RequestRecord(Base):
     deployment_id: Mapped[str | None] = mapped_column(String(128))
     credential_id: Mapped[str | None] = mapped_column(String(64), index=True)
     stream: Mapped[bool] = mapped_column(Boolean, default=False)
-    #: 客户端请求的思考强度（2026-12-25）：reasoning_effort 原值归一
-    #: （含 reasoning.effort / thinking 关闭→none / Anthropic 转换值）。
-    #: NULL = 客户端没指定（走部署/上游默认档）。注意这不是实际发往
-    #: 上游的值：部署默认档注入与词表归一发生在 build_payload，未回填。
+    #: 实际生效的思考强度（2026-12-25 加列，12-26 改回填口径）：
+    #: 客户端显式值优先（含 reasoning.effort / thinking 关闭→none /
+    #: Anthropic 转换值，start 时落库）；客户端没指定时 finish 回填
+    #: 最终部署的生效档（运营者默认下发 > 官方默认档）。NULL = 三处
+    #: 都没有档位信息。词表别名归一（minimal→low 等）未反映在此。
     reasoning_effort: Mapped[str | None] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     http_status: Mapped[int | None] = mapped_column(Integer)

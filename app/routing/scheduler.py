@@ -754,6 +754,18 @@ class Scheduler:
             detail=(info.message[:300] if info and info.message else None),
             input_tokens=usage.prompt_tokens if usage else 0,
             output_tokens=usage.completion_tokens if usage else 0,
+            # 回填口径与 build_payload 的注入一致：运营者默认下发优先，
+            # 没设才轮到官方默认档（上游自己会用的那档）。
+            reasoning_effort=(
+                (
+                    candidate.deployment.reasoning_effort
+                    or candidate.deployment.reasoning_effort_default
+                    or ""
+                )
+                .strip()
+                .lower()[:32]
+                or None
+            ),
         )
 
     def _final_meta(

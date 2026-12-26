@@ -84,6 +84,7 @@ class RequestRepository:
         input_tokens: int = 0,
         output_tokens: int = 0,
         cost_usd: float = 0.0,
+        reasoning_effort: str | None = None,
     ) -> None:
         async with self.db.session() as session:
             row = await session.get(RequestRecord, request_id)
@@ -118,6 +119,10 @@ class RequestRepository:
             row.output_tokens = output_tokens
             row.total_tokens = input_tokens + output_tokens
             row.cost_usd = cost_usd
+            # 思考强度只回填不覆盖：start 时落的是客户端显式值，优先级
+            # 最高；为空才用最终部署的生效档（运营者默认 > 官方默认）。
+            if not row.reasoning_effort and reasoning_effort:
+                row.reasoning_effort = reasoning_effort.strip().lower()[:32] or None
             row.finished_at = utcnow()
 
     async def add_attempts(self, request_id: str, attempts: list[AttemptOutcome]) -> None:

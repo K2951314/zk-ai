@@ -367,6 +367,11 @@ class AttemptOutcome(BaseModel):
     detail: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    #: 该部署的回填思考档位（运营者默认下发 > 官方默认档，归一后）。
+    #: 只作请求记录的回填来源、不落 attempts 表：客户端显式传值时以
+    #: 客户端为准（start 时已落库），finish 时仅在为空时用最终尝试的
+    #: 这个值补上（2026-12-26，客户端不传时记录恒为 '-' 的修复）。
+    reasoning_effort: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump()

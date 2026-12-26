@@ -429,3 +429,133 @@ class TestPerProviderAndHighestEffort:
         assert "使用须知" in labels
         # nemotron 上下文口径冲突 → 标预估
         assert any("预估" in r["value"] for r in rows if r["label"] == "上下文窗口")
+
+
+class TestRecordedEffortBackfill:
+    """请求记录记实际生效档（2026-12-26）：客户端 > 部署默认 > 官方默认。
+
+    此前只记客户端请求值，客户端不传（dsh 等）记录恒为 '-'，运营者
+    看不出这轮到底按哪档思考的。
+    """
+
+    async def _recorded(self, *, deployment: dict, request_extra: dict | None = None):
+        from tests.conftest import build_harness, make_config, make_model, make_provider
+
+        model = make_model("fake-model", provider_id="fake")
+        for key, value in deployment.items():
+            setattr(model.deployments[0], key, value)
+        config = make_config(
+            providers=[make_provider("fake", key_ids=("key-1",))],
+            models=[model],
+        )
+        from tests.conftest import FakeAdapter
+
+        harness = await build_harness(
+            config, adapters={"fake": FakeAdapter(config.providers["fake"])}
+        )
+        try:
+            await harness.request("fake-model", **(request_extra or {}))
+            row = await harness.container.request_repository.get_request("test-req")
+            assert row is not None
+            return row["reasoning_effort"]
+        finally:
+            await harness.container.shutdown()
+
+    async def test_client_effort_is_recorded_and_wins(self) -> None:
+        recorded = await self._recorded(
+            deployment={"reasoning_effort": "max", "reasoning_effort_default": "high"},
+            request_extra={"reasoning_effort": "low"},
+        )
+        assert recorded == "low"
+
+    async def test_deployment_default_backfills_when_client_silent(self) -> None:
+        recorded = await self._recorded(
+            deployment={"reasoning_effort": "max", "reasoning_effort_default": "high"},
+        )
+        assert recorded == "max"
+
+    async def test_official_default_backfills_when_no_operator_default(self) -> None:
+        """wb kimi 型：运营者没设默认下发，官方默认 high 就是生效档。"""
+        recorded = await self._recorded(
+            deployment={"reasoning_effort": None, "reasoning_effort_default": "high"},
+        )
+        assert recorded == "high"
+
+    async def test_no_effort_anywhere_stays_null(self) -> None:
+        recorded = await self._recorded(deployment={})
+        assert recorded is None
+
+    async def test_streaming_backfills_too(self) -> None:
+        from tests.conftest import (
+            FakeAdapter,
+            build_harness,
+            make_config,
+            make_model,
+            make_provider,
+        )
+
+        model = make_model("fake-model", provider_id="fake")
+        model.deployments[0].reasoning_effort_default = "high"
+        config = make_config(
+            providers=[make_provider("fake", key_ids=("key-1",))],
+            models=[model],
+        )
+        harness = await build_harness(
+            config, adapters={"fake": FakeAdapter(config.providers["fake"])}
+        )
+        try:
+            await harness.collect_stream("fake-model")
+            row = await harness.container.request_repository.get_request("test-req")
+            assert row is not None
+            assert row["reasoning_effort"] == "high"
+        finally:
+            await harness.container.shutdown()
+
+    async def test_failover_records_the_final_deployment(self) -> None:
+        """别名故障转移：以最终成功部署的档为准，不是失败那条腿的。"""
+        from app.models.provider import AliasStrategy
+        from tests.conftest import (
+            Behavior,
+            FakeAdapter,
+            build_harness,
+            make_alias,
+            make_config,
+            make_model,
+            make_provider,
+        )
+
+        first = make_model("first-model", provider_id="prov-a")
+        first.deployments[0].reasoning_effort_default = "low"
+        second = make_model("second-model", provider_id="prov-b")
+        second.deployments[0].reasoning_effort_default = "high"
+        config = make_config(
+            providers=[
+                make_provider("prov-a", key_ids=("key-a",)),
+                make_provider("prov-b", key_ids=("key-b",)),
+            ],
+            models=[first, second],
+            aliases=[
+                make_alias(
+                    "zk-effort",
+                    ["first-model", "second-model"],
+                    strategy=AliasStrategy.PRIORITY,
+                )
+            ],
+        )
+        adapter_a = FakeAdapter(config.providers["prov-a"])
+        adapter_a.queue(*([Behavior(status=500)] * 12))
+        harness = await build_harness(
+            config,
+            adapters={
+                "prov-a": adapter_a,
+                "prov-b": FakeAdapter(config.providers["prov-b"]),
+            },
+        )
+        try:
+            await harness.request("zk-effort")
+            row = await harness.container.request_repository.get_request("test-req")
+            assert row is not None
+            assert row["resolved_model"] == "second-model"
+            assert row["reasoning_effort"] == "high"
+        finally:
+            await harness.container.shutdown()

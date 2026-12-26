@@ -107,7 +107,8 @@ def _requested_reasoning_effort(request: ChatCompletionRequest) -> str | None:
     优先级：显式 ``reasoning_effort`` > Responses 风格 ``reasoning.effort``
     > ``thinking``/``enable_thinking`` 关闭开关（→ ``"none"``）。Anthropic
     路径在 to_chat_request 已把档位写进 extra 的 reasoning_effort，这里
-    天然覆盖。None = 客户端没指定（部署/上游默认档，不冒充记录）。
+    天然覆盖。None = 客户端没指定，finish 时再用最终部署的生效档回填
+    （见 ``_fallback_reasoning_effort``），记录的是实际生效档位。
     """
     extra = request.extra_params()
     value = extra.get("reasoning_effort")
@@ -126,6 +127,16 @@ def _requested_reasoning_effort(request: ChatCompletionRequest) -> str | None:
             or _is_off(thinking) or _is_off(enable_thinking):
         return "none"
     return None
+
+
+def _fallback_reasoning_effort(attempts: list[AttemptOutcome]) -> str | None:
+    """客户端没指定时回填的生效档：以最终成功/最后尝试的部署为准。
+
+    别名多部署故障转移时，前面失败的腿用的是它自己的默认档，但真正
+    产出（或最后报错）的部署才是这条记录的落点。AttemptOutcome 上的
+    值已按「运营者默认下发 > 官方默认档」合成，见 scheduler。
+    """
+    return attempts[-1].reasoning_effort if attempts else None
 
 
 def _trim_kwargs(stats: TrimStats) -> dict[str, Any]:
@@ -626,6 +637,7 @@ class RequestService:
                     input_tokens=result.usage.prompt_tokens,
                     output_tokens=result.usage.completion_tokens,
                     cost_usd=cost,
+                    reasoning_effort=_fallback_reasoning_effort(result.attempts),
                     **_trim_kwargs(trim_stats),
                 ),
                 "persist request",
@@ -654,6 +666,7 @@ class RequestService:
                 attempt_count=len(attempts),
                 fallback_used=len(attempts) > 1,
                 routing_reason=None,
+                reasoning_effort=_fallback_reasoning_effort(attempts),
                 **_trim_kwargs(trim_stats),
             ),
             "persist failed request",
@@ -809,6 +822,7 @@ class RequestService:
                 input_tokens=usage.prompt_tokens,
                 output_tokens=usage.completion_tokens,
                 cost_usd=stream_cost,
+                reasoning_effort=_fallback_reasoning_effort(attempts),
                 **_trim_kwargs(trim_stats or TrimStats()),
             )
         else:
@@ -828,6 +842,7 @@ class RequestService:
                 # 没有 meta 也要记总时长：客户端断开时 meta 仍是 None，
                 # 而「它跑了多久才断」正是排查要看的那个数。
                 stream_duration_ms=stream_duration_ms,
+                reasoning_effort=_fallback_reasoning_effort(attempts),
                 **_trim_kwargs(trim_stats or TrimStats()),
             )
 
