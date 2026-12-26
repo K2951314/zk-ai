@@ -1637,8 +1637,7 @@ function openModelModal(modelId, prefill) {
   const officialFacts = prefill?.official_facts || [];
   // 没有官方预设、也没探测到规格时，表单里的上下文/输出全是按名字猜的。
   // 手填的新模型几乎必然走到这里，必须在保存前把这件事说清楚。
-  const estimated = !modelId && m.spec_source === "estimated"
-    && !facts.context_window && !facts.max_output_tokens;
+  const estimated = !modelId && m.spec_source === "estimated";
   // 能力评分不再让手选——路由分值来自预设/实测，保存时原样带回 m.capabilities
   const caps = normCaps(m.capabilities);
   let deps = (m.deployments || []).map(d => Object.assign({}, d));
@@ -2005,16 +2004,6 @@ async function openMarketModal(presetPid) {
             ? '<span class="pill gray">已收录</span>'
             : addBtn}</td>
           <td class="name"><b>${esc(x.suggested_model_id)}</b>${nonChat ? '<span class="chip amber" title="上游标注的输出不是文本/对话——加进对话链路第一次请求就会失败">非对话模型</span>' : ""}${x.probed ? '<span class="chip" title="本项目已真发请求验证可用；上游目录里可能没列它">实测可用</span>' : (x.manual ? '<span class="chip" title="接口目录里没有，是手填后实测的">手填</span>' : "")}<span class="sub">${esc(x.upstream_model)}</span></td>
-          <td class="small">${cell}</td>
-          <td class="small">${nonChat ? "—" : fmtK(x.preset.context_window)}
-            ${x.context_window_conflict
-              ? `<span class="chip amber" title="供应商目录报 ${esc(String(x.context_window_conflict.provider))}，官方文档是 ${esc(String(x.context_window_conflict.spec))}——已按较大的那个填，加之前先点「验证可调用」确认">⚠ 目录与文档不一致</span>`
-              : (x.discovered_known
-                  ? '<span class="chip" title="来自供应商 API 实测">实测</span>'
-                  : (x.context_window_source === "official"
-                      ? '<span class="chip" title="来自模型社区官方资料页">官方</span>'
-                      : '<span class="chip muted" title="官方未公开，按模型名经验预估">预估</span>'))}</td>
-          <td class="small muted">${esc(x.preset.description)}${x.docs_checked_at ? `<span class="sub" style="display:block">核对于 ${esc(x.docs_checked_at)}</span>` : ""}</td>
           <td class="small">${x.credits ? (String(x.credits).includes("0.00")
               ? '<span class="pill healthy" title="WorkBuddy 积分倍率 x0.00：免费档（额度耗尽后可能转扣积分）">免费 x0.00</span> '
               : `<span class="pill amber" title="WorkBuddy 积分倍率：收费">积分 ${esc(String(x.credits))}</span> `) : ""}${x.preset.input_price
@@ -2023,7 +2012,17 @@ async function openMarketModal(presetPid) {
                     ? ' <span class="chip muted" title="第三方渠道挂牌价，非供应商结算价">参考</span>'
                     : ''))
             : '<span class="muted" title="官方与公开渠道都没有该模型单价">未公开</span>'}</td>
-        </tr>`;
+        
+          <td class="small">${nonChat ? "—" : fmtK(x.preset.context_window)}
+            ${x.context_window_conflict
+              ? `<span class="chip amber" title="供应商目录报 ${esc(String(x.context_window_conflict.provider))}，官方文档是 ${esc(String(x.context_window_conflict.spec))}——已按较大的那个填，加之前先点「验证可调用」确认">⚠ 目录与文档不一致</span>`
+              : (x.discovered_known
+                  ? '<span class="chip" title="来自供应商 API 实测">实测</span>'
+                  : (x.context_window_source === "official"
+                      ? '<span class="chip" title="来自模型社区官方资料页">官方</span>'
+                      : '<span class="chip muted" title="官方未公开，按模型名经验预估">预估</span>'))}${x.reasoning_efforts && x.reasoning_efforts.length ? `<span class="sub" style="display:block">思考 ${esc(x.reasoning_efforts.join("/"))}${x.reasoning_effort_default ? " · 默认 " + esc(x.reasoning_effort_default) : ""}</span>` : ""}</td>
+          <td class="small">${cell}</td>
+          <td class="small muted">${esc(x.preset.description)}${x.docs_checked_at ? `<span class="sub" style="display:block">核对于 ${esc(x.docs_checked_at)}</span>` : ""}</td></tr>`;
       }).join("");
       lastItems = items;
       lastPid = pid;
@@ -2095,7 +2094,7 @@ async function openMarketModal(presetPid) {
         </div>
         <div id="mk-vnote" class="pill amber" style="display:none;margin-bottom:8px"></div>
         <div class="tablewrap" style="max-height:70vh"><table>
-          <thead><tr><th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">可调用</th><th scope="col">上下文</th><th scope="col">说明</th><th scope="col">牌价 $/Mtok</th></tr></thead>
+          <thead><tr><th scope="col" class="acts">操作</th><th scope="col">模型</th><th scope="col">费率</th><th scope="col">上下文 / 思考</th><th scope="col">可调用</th><th scope="col">说明</th></tr></thead>
           <tbody id="mk-rows"></tbody>
         </table></div>`;
       const updateCount = () => {
