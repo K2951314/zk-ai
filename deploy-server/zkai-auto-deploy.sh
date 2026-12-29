@@ -28,18 +28,34 @@ HEAD=$(git rev-parse HEAD)
 [ "$HEAD" = "$(cat "$FAILED" 2>/dev/null)" ] && exit 0  # no restart loop on a bad commit
 
 "$PYTHON_BIN" -m compileall -q "$SRC/app" >>"$LOG" 2>&1 || { log "compile failed $HEAD"; echo "$HEAD" >"$FAILED"; exit 1; }
-command -v rsync >/dev/null || { log "rsync missing"; exit 1; }
 
+sync_app() { "$PYTHON_BIN" - "$1" "$2" <<'PYEOF'
+import os, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+for root, dirs, files in os.walk(dst):
+    dirs[:] = [d for d in dirs if d != '__pycache__']
+    rel = os.path.relpath(root, dst)
+    for f in files:
+        if not os.path.exists(os.path.join(src, rel, f)):
+            os.remove(os.path.join(root, f))
+for root, dirs, files in os.walk(src):
+    dirs[:] = [d for d in dirs if d != '__pycache__']
+    rel = os.path.relpath(root, src)
+    os.makedirs(os.path.join(dst, rel), exist_ok=True)
+    for f in files:
+        shutil.copy2(os.path.join(root, f), os.path.join(dst, rel, f))
+PYEOF
+}
 BAK="/opt/zkai/app.bak-$(date +%Y%m%d%H%M%S)-$(cat "$MARKER" 2>/dev/null | cut -c1-7)"
 cp -a "$APP" "$BAK" || { log "backup failed"; exit 1; }
-rsync -a --delete --exclude '__pycache__' "$SRC/app/" "$APP/" >>"$LOG" 2>&1
+sync_app "$SRC/app" "$APP" >>"$LOG" 2>&1
 systemctl restart zkai
 for i in $(seq 1 30); do
   curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 && break
   sleep 1
   if [ "$i" = 30 ]; then
     log "health failed $HEAD, rolling back to $BAK"
-    rsync -a --delete --exclude '__pycache__' "$BAK/" "$APP/"
+    sync_app "$BAK" "$APP"
     systemctl restart zkai
     echo "$HEAD" >"$FAILED"
     exit 1
